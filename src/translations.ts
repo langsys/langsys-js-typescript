@@ -990,6 +990,7 @@ export class Translations {
         if (config.baseLocale) this.locale = canonicalizeLocale(config.baseLocale);
 
         this.debug.log('TRANSLATION SETUP INITIATED', this.config);
+        this.adoptUnownedMisses();
 
         if (typeof window !== 'undefined') {
             if (this.isFirstClientRun && this.missingTokens.length > 0) {
@@ -1014,6 +1015,28 @@ export class Translations {
             const strategy = this.config.ssrTokenStrategy || 'client';
             this.debug.log(`SSR environment detected - using '${strategy}' token strategy`);
         }
+    }
+
+    /**
+     * A miss recorded before `init()` had no project to name, so it was queued under none.
+     * The same phrase missed after `init()` is queued under the project, and since the queue
+     * tells items apart by project, the two were sent as two registrations of one phrase
+     * (REG-7): every flush names the current project on everything it sends. So the first
+     * project configured takes those misses over, and one it already holds absorbs its twin.
+     */
+    private adoptUnownedMisses(): void {
+        const adopted: iTokenUpdate[] = [];
+        for (const item of this.missingTokens) {
+            if (item.projectid) {
+                adopted.push(item);
+                continue;
+            }
+            const owned = { ...item, projectid: this.config.projectid };
+            const twin = this.missingTokens.find((other) => other.projectid && sameToken(other, owned)) ?? adopted.find((other) => sameToken(other, owned));
+            if (!twin) adopted.push(owned);
+            else if (twin.previousCategory === undefined && owned.previousCategory !== undefined) twin.previousCategory = owned.previousCategory;
+        }
+        this.missingTokens = adopted;
     }
 
     /**
