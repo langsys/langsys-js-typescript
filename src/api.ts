@@ -172,8 +172,9 @@ class LangsysAppAPIClass {
 
     /**
      * Report that a page appears to contain unregistered content: its URL,
-     * which Langsys records. A report registers nothing; content registers only
-     * from a session that can write.
+     * which Langsys records. On an `ip_write` key Langsys may then render the
+     * page itself, from addresses the key trusts, and that render's SDK
+     * registers what it shows; the report itself carries no content.
      *
      * URL only — never a phrase payload. This is the read-only lane: anonymous
      * callers can say "look here", never "store this". Answers 204 whether or
