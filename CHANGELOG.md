@@ -2,7 +2,7 @@
 
 ### Fixed
 
-- **The README, the skill and the `postDiscoveryHint` hover text no longer say a visitor's report registers nothing.** On an `ip_write` key, Langsys renders a reported page from addresses every such key trusts, and the page's own SDK registers what it shows, so a public site's content registers from ordinary visits. They now say when that happens (the project's website URL is set and the page is on it, the project machine-translates new phrases, it has credit, and the page needs no login), what one render reaches (one anonymous page load that scrolls but clicks nothing, at most 60 an hour per project), and that a `read` key's report is only recorded. Only documentation changed. Found by the langsys-skill agent.
+- **The README, the skill and the `postDiscoveryHint` hover text no longer say a visitor's report registers nothing.** On an `ip_write` key, Langsys renders a reported page from addresses every such key trusts, and the page's own SDK registers what it shows, so a public site's content registers from ordinary visits. They now say when that happens (the project's website URL is set and the page is on it, the project machine-translates new phrases, it has credit, and the page needs no login), what one render reaches (one anonymous page load that scrolls to the bottom, at most 60 an hour per project), and that a `read` key's report is only recorded. Only documentation changed. Found by the langsys-skill agent.
 
 ## 0.7.5 - 2026-11-25
 
