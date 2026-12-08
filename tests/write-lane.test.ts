@@ -292,6 +292,44 @@ describe('in-flight safety', () => {
         expect(allSent.filter((p) => p === 'First')).toHaveLength(1); // no duplicate re-send
         expect(queueOf(tr)).toHaveLength(0);
     });
+
+    // Reported by the Vue binding: a page that renders while init() is still starting
+    // registered its phrases twice. The miss before init() was queued under no project and
+    // the one after under the project, so the queue held both, and the flush, naming the
+    // current project on everything, sent both (REG-7).
+    it('a phrase missed before init() and again after it is sent once', async () => {
+        const config = { sUserLocale: createSignal('en-US'), baseLocale: 'en' } as unknown as ConstructorParameters<typeof Translations>[0];
+        const tr = new Translations(config);
+        live.push(tr);
+        tr.t('Hello', 'UI');
+        expect(queueOf(tr), 'the early miss is held').toHaveLength(1);
+
+        tr.setup({ ...config, projectid: 'p', key: 'k' });
+        tr.applyWriteEnabled(true);
+        tr.t('Hello', 'UI');
+        tr.t('Other', 'UI');
+        await new Promise((r) => setTimeout(r, 600)); // past the 400ms debounce
+
+        const allSent = calls.flatMap((c) => c.phrases);
+        expect(allSent.filter((p) => p === 'Hello')).toHaveLength(1);
+        expect(allSent, 'control: a phrase missed only after init() is sent').toContain('Other');
+    });
+
+    it('a re-init after one refused for a missing project folds that window’s misses into the queue it had', async () => {
+        const config = { sUserLocale: createSignal('en-US'), baseLocale: 'en', projectid: 'p', key: 'k' } as unknown as ConstructorParameters<typeof Translations>[0];
+        const tr = new Translations(config);
+        live.push(tr);
+        tr.t('Hello', 'UI'); // queued under the project
+        tr.setup({ ...config, projectid: '' }); // refused: nothing set up
+        tr.t('Hello', 'UI'); // queued under no project
+        expect(queueOf(tr)).toHaveLength(2);
+
+        tr.setup(config);
+        expect(queueOf(tr)).toHaveLength(1);
+        tr.applyWriteEnabled(true);
+        await new Promise((r) => setTimeout(r, 600));
+        expect(calls.flatMap((c) => c.phrases)).toEqual(['Hello']);
+    });
 });
 
 describe('retry backoff', () => {

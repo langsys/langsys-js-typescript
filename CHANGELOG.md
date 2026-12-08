@@ -1,8 +1,21 @@
-## 0.7.5 - unreleased
+## 0.7.7 - unreleased
 
 ### Fixed
 
 - **A legacy key prints its number params as plain digits** (spec MIG-4). With `legacyKeys`, `t('footer.copyright', { year: 2026 })` on i18next's `© {{year}} Northwind` showed `© 2,026` in English and `© 2 026` in French, because every number param was formatted with the locale's grouping, while i18next, vue-i18n, Laravel, Rails and gettext print it as is. A key hit now prints `© 2026` in every locale, its translation too, and `#` in a converted plural, which still selects by the number. A call that is not a key hit formats numbers for the locale as before. `interpolate()` takes the same behaviour as the option `plainNumbers`.
+
+## 0.7.6 - 2026-12-05
+
+### Fixed
+
+- **The README, the skill and the `postDiscoveryHint` hover text no longer say a visitor's report registers nothing.** On an `ip_write` key, Langsys renders a reported page from addresses every such key trusts, and the page's own SDK registers what it shows, so a public site's content registers from ordinary visits. They now say when that happens (the project's website URL is set and the page is on it, the project machine-translates new phrases, it has credit, and the page needs no login), what one render reaches (one anonymous page load with a US English browser that scrolls to the bottom and clicks nothing, at most 60 an hour per project; a page that redirects, a language prefix included, is treated as behind a login), and that a `read` key's report is only recorded. Found by the langsys-skill agent.
+- **A phrase rendered before `init()` and again after it is registered once, not twice.** A miss before `init()` was queued under no project and the same phrase after it under the project, so the queue held two items for one phrase, and the flush, which names the current project on everything it sends, sent both. The first project configured now takes over the misses recorded before it. Reported by the Vue binding's agent, on pages that render while `init()` is starting.
+
+## 0.7.5 - 2026-11-25
+
+### Fixed
+
+- **The README and the skill say when a sentence is two phrases in the source language itself.** A sentence that differs before any translation, one that says his or her or names iOS or Android, is a phrase for each, chosen in code, as a sentence that says something different at zero is: `isIos ? t('Update the app from the App Store.', 'Settings') : t('Update the app from Google Play.', 'Settings')`. Langsys makes the forms each language needs for one sentence, never a choice the source text makes. The skill says it in its rules (rule 2), its invariants (invariant 3) and its interpolation page. The editor hover text for `isICU` and `findUnusedParamKeys` describes the ICU a translation holds and shows no phrase written as ICU. Only documentation changed; the code is the same as 0.7.4's.
 
 ## 0.7.4 - 2026-11-13
 

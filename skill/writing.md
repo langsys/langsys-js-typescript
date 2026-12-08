@@ -54,12 +54,16 @@ A session that can't write still tells Langsys **where** its untranslated conten
 - **Some URLs are never reported:** one carrying a credential-shaped parameter (`token`, `password`, `session`, `email` and the like).
 - **No double path:** a session that can write registers and never reports. Nothing is reported from a server render.
 
-A report isn't a registration. Content registers only from a session that can write. For a public site, which ships an `ip_write` key, that means one of three things:
+What a report leads to depends on the key:
+- **`ip_write` key: Langsys can register the page itself.** It loads the reported page from its own addresses, which every `ip_write` key trusts, and the page's own SDK registers what that render shows. So a public site's visitors get its pages registered, with no machine of yours involved.
+- **`read` key: nothing registers.** Langsys records the URL and stops there.
+
+Langsys renders a reported page only when the project's website URL is set and the page is on it, the project machine-translates new phrases into at least one language, and it has credit (a page is held until it does). The page must not need a login. A render is one anonymous page load with a US English browser. It scrolls to the bottom but clicks nothing, so text that appears only behind a tab, a menu or a dialog isn't registered this way. A site that picks its language from the browser renders in English. A page that redirects elsewhere, a language prefix such as `/pricing` to `/en/pricing` included, counts as behind a login and isn't tried again for 24 hours. A project gets at most 60 renders an hour. Otherwise the page is only recorded.
+
+Anything discovery can't reach registers from a session that can write:
 - a browser at an address on the key's allow-list, such as your own machine, a staging server or a crawl you run;
 - a server rendering from an allow-listed address under `ssrTokenStrategy: 'server'` ([server-rendering.md](./server-rendering.md));
-- a signed-in user's session holding a write grant.
-
-Visitors' read-only sessions never fill the catalog, so to register what a public site shows, browse or crawl it from an allow-listed address.
+- a signed-in user's session holding a write grant, which is how content behind a login registers.
 
 ## Route changes: `notifyNavigation()`
 
