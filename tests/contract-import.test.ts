@@ -184,7 +184,8 @@ describe('MIG-9: what the import refuses', () => {
             credentials: credentials(w),
         });
         expect([map.status, map.http?.status]).toEqual([false, 422]);
-        expect(JSON.stringify(map.data)).toContain('translatable_items.0.translations');
+        const entries = (map.data as { error?: { errors?: Array<{ field?: string; code?: string }> } }).error?.errors ?? [];
+        expect(entries.map((e) => [e.field?.startsWith('translatable_items.0.translations'), e.code])).toEqual([[true, 'invalid_type']]);
         expect(await served(w, 'es-es')).toEqual({});
     });
 

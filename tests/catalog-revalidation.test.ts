@@ -109,6 +109,22 @@ describe('CACHE-3 at the transport seam: what the catalog request sends', () => 
         }
     });
 
+    it('asks for the catalog by project and locale alone, with nothing that defeats a cache (WIRE-5): an answer is never older than the last write', async () => {
+        installStorage();
+        const load = await freshLoad();
+        configure(load);
+        const fetchMock = stubFetch({ status: 200, body: { status: true, data: {} } });
+        await load.api.LangsysAppAPI.getTranslations('es-es');
+        const [url, init] = fetchMock.mock.calls[0]!;
+        expect([...new URL(url).searchParams.entries()]).toEqual([
+            ['project_id', 'proj-a'],
+            ['locale', 'es-es'],
+        ]);
+        expect(Object.keys(sentHeaders(fetchMock)).map((name) => name.toLowerCase())).not.toContain('cache-control');
+        expect(Object.keys(sentHeaders(fetchMock)).map((name) => name.toLowerCase())).not.toContain('pragma');
+        expect(init.cache).toBeUndefined();
+    });
+
     it('control: an ETag of 1024 visible ASCII characters is sent', async () => {
         installStorage();
         const load = await freshLoad();
