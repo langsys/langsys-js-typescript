@@ -22,6 +22,9 @@ export class LangsysConfigurationError extends Error {
     }
 }
 
+/** The production API, which the client calls unless pointed elsewhere (`apiUrl` in `init()`). */
+export const DEFAULT_API_URL = 'https://api.langsys.dev/api';
+
 /**
  * What a request sends under (SRV-2): a project id and API key, with the write grant that
  * goes with them. The module-wide ones are what `init()` set; a request scope may carry
@@ -84,7 +87,7 @@ function headerFlag(value: string | null): boolean | undefined {
 }
 
 class LangsysAppAPIClass {
-    private apiurl = 'https://api.langsys.dev/api';
+    private apiurl = DEFAULT_API_URL;
     public config: iLangsysConfig;
 
     constructor() {

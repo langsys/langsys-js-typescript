@@ -81,7 +81,7 @@ function sdkShaped(name: string, isCall: boolean): boolean {
 type Docs = Record<string, string>;
 
 interface Facts {
-    /** Exported names per entry, values and types: `langsys-js-typescript`, `langsys-js-typescript/pure`. */
+    /** Exported names per entry, values and types: `langsys-js-typescript`, `langsys-js-typescript/pure`, `langsys-js-typescript/import`. */
     exports: Record<string, Set<string>>;
     /** Public member names declared in the build's declaration files, outside the singletons' classes. */
     members: Set<string>;
@@ -160,6 +160,7 @@ async function buildFacts(): Promise<Facts> {
     const dtsFiles = readdirSync(dist).filter((f) => f.endsWith('.d.ts'));
     const indexDts = readFileSync(join(dist, 'index.d.ts'), 'utf8');
     const pureDts = readFileSync(join(dist, 'pure.d.ts'), 'utf8');
+    const importDts = readFileSync(join(dist, 'import.d.ts'), 'utf8');
     const members = new Set<string>();
     const declared = new Map<string, Set<string>>();
     const singletonClasses = new Set<string>(Object.values(SINGLETON_CLASSES));
@@ -182,6 +183,7 @@ async function buildFacts(): Promise<Facts> {
         exports: {
             'langsys-js-typescript': new Set([...(await runtimeExports('index.mjs')), ...exportListNames(indexDts)]),
             'langsys-js-typescript/pure': new Set([...(await runtimeExports('pure.mjs')), ...exportListNames(pureDts)]),
+            'langsys-js-typescript/import': new Set([...(await runtimeExports('import.mjs')), ...exportListNames(importDts)]),
         },
         members,
         singletons: {
@@ -207,7 +209,7 @@ const PREAMBLE = /<!-- langsys-skill-preamble:start -->\n([\s\S]*?)\n<!-- langsy
 /** Every problem the skill has against the build; empty when it names only what exists. */
 function problems(docs: Docs, facts: Facts): string[] {
     const found: string[] = [];
-    const allExports = new Set([...facts.exports['langsys-js-typescript']!, ...facts.exports['langsys-js-typescript/pure']!]);
+    const allExports = new Set(Object.values(facts.exports).flatMap((names) => [...names]));
     const known = (name: string) => allExports.has(name) || facts.members.has(name) || NOT_THE_PACKAGES.has(name);
     const singletonOf = (name: string) => (Object.keys(facts.singletons) as Array<'LangsysApp' | 'LangsysAppAPI'>).find((s) => facts.singletons[s].has(name));
     const receiverMember = (file: string, receiver: string, name: string, where: string) => {
@@ -321,12 +323,14 @@ describe('the agent skill names only what the built package has', async () => {
         expect(Object.keys(docs).length).toBeGreaterThan(5);
         expect(facts.initOptions.size, 'iLangsysInitConfig read from the build').toBeGreaterThan(10);
         expect(facts.exports['langsys-js-typescript']!.has('TFunction'), 'type exports read').toBe(true);
+        expect(facts.exports['langsys-js-typescript/import']!.has('importLegacyTranslations'), 'the import entry read').toBe(true);
         expect(facts.singletons.LangsysApp.has('init'), 'singleton members read').toBe(true);
     });
 
     const planted: Array<[string, (d: Docs) => Docs, string]> = [
         ['an import the entry does not export', (d) => ({ ...d, 'primitives.md': d['primitives.md'] + "\n```ts\nimport { t, renderEverything } from 'langsys-js-typescript';\n```\n" }), 'imports renderEverything'],
         ['an import /pure does not export', (d) => ({ ...d, 'primitives.md': d['primitives.md'] + "\n```ts\nimport { tokenizeElement } from 'langsys-js-typescript/pure';\n```\n" }), 'imports tokenizeElement, which langsys-js-typescript/pure does not export'],
+        ['an import /import does not export', (d) => ({ ...d, 'migration.md': d['migration.md'] + "\n```ts\nimport { t } from 'langsys-js-typescript/import';\n```\n" }), 'imports t, which langsys-js-typescript/import does not export'],
         ['a LangsysApp member that does not exist', (d) => ({ ...d, 'catalog.md': d['catalog.md'] + '\n`LangsysApp.reloadEverything()`\n' }), 'LangsysApp.reloadEverything'],
         ['an inline call the build does not have', (d) => ({ ...d, 'writing.md': d['writing.md'] + '\nCall `flushEverything()` after.\n' }), 'names flushEverything'],
         ['an inline type the build does not have', (d) => ({ ...d, 'writing.md': d['writing.md'] + '\nIt resolves a `RegistrationOutcome`.\n' }), 'names RegistrationOutcome'],

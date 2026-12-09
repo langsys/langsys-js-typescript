@@ -1,0 +1,280 @@
+{
+    "projects": [
+        {
+            "id": "75000d00-0001-4000-8000-000000000000",
+            "title": "ts import import#1 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106001|b3e72faf6613b73eaa02cf58ebd8605381d09134",
+                "device_id": "ts-import-1"
+            }
+        },
+        {
+            "id": "75000d00-0002-4000-8000-000000000000",
+            "title": "ts import import#2 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106002|4056b571dd116e1bfa176c7fa5710596269557e9",
+                "device_id": "ts-import-2"
+            }
+        },
+        {
+            "id": "75000d00-0003-4000-8000-000000000000",
+            "title": "ts import import#3 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106003|c4ad521252df7304ad178784254797ac7a8daaae",
+                "device_id": "ts-import-3"
+            }
+        },
+        {
+            "id": "75000d00-0004-4000-8000-000000000000",
+            "title": "ts import import#4 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106004|2134b1169e35f944b2f5eefef7769250e75cd1a0",
+                "device_id": "ts-import-4"
+            }
+        },
+        {
+            "id": "75000d00-0005-4000-8000-000000000000",
+            "title": "ts import import#5 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106005|d8b5a8060b8a1854a6a9b875d0b162be6e8b9160",
+                "device_id": "ts-import-5"
+            }
+        },
+        {
+            "id": "75000d00-0006-4000-8000-000000000000",
+            "title": "ts import import#6 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106006|13d94333f76ea5421457b1e09bf1750a1c686928",
+                "device_id": "ts-import-6"
+            }
+        },
+        {
+            "id": "75000d00-0007-4000-8000-000000000000",
+            "title": "ts import import#7 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106007|e31bed5395e557bf911bda8ac12a2a283559a4b7",
+                "device_id": "ts-import-7"
+            }
+        },
+        {
+            "id": "75000d00-0008-4000-8000-000000000000",
+            "title": "ts import import#8 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es",
+                "fr-fr"
+            ],
+            "user": {
+                "token": "106008|3ba2730fd8284d675d8ca8fe13457dee5a303a83",
+                "device_id": "ts-import-8"
+            }
+        },
+        {
+            "id": "75000d00-0009-4000-8000-000000000000",
+            "title": "ts import quota#1 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "human_translation_word_limit": 3,
+            "user": {
+                "token": "106009|2a37f62b6e881f2a0b2a59536712b781e3477d6a",
+                "device_id": "ts-import-9"
+            }
+        },
+        {
+            "id": "75000d00-000a-4000-8000-000000000000",
+            "title": "ts import quota#2 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "human_translation_word_limit": 3,
+            "user": {
+                "token": "106010|61fb934fd62c11f3f2bc65464a2e6aa8664bbde9",
+                "device_id": "ts-import-10"
+            }
+        },
+        {
+            "id": "75000d00-000b-4000-8000-000000000000",
+            "title": "ts import many#1 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "user": {
+                "token": "106011|2c7a324b77b0ce1fd49780b04b0e0f986a84a866",
+                "device_id": "ts-import-11"
+            }
+        },
+        {
+            "id": "75000d00-000c-4000-8000-000000000000",
+            "title": "ts import many#2 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "user": {
+                "token": "106012|f043deed942ec5fd159561b09669c44500ae461b",
+                "device_id": "ts-import-12"
+            }
+        }
+    ],
+    "keys": [
+        {
+            "id": "75000d01-0001-4000-8000-000000000000",
+            "key": "ts-import-1-k-write",
+            "project": "75000d00-0001-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0002-4000-8000-000000000000",
+            "key": "ts-import-1-k-read",
+            "project": "75000d00-0001-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-0003-4000-8000-000000000000",
+            "key": "ts-import-2-k-write",
+            "project": "75000d00-0002-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0004-4000-8000-000000000000",
+            "key": "ts-import-2-k-read",
+            "project": "75000d00-0002-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-0005-4000-8000-000000000000",
+            "key": "ts-import-3-k-write",
+            "project": "75000d00-0003-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0006-4000-8000-000000000000",
+            "key": "ts-import-3-k-read",
+            "project": "75000d00-0003-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-0007-4000-8000-000000000000",
+            "key": "ts-import-4-k-write",
+            "project": "75000d00-0004-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0008-4000-8000-000000000000",
+            "key": "ts-import-4-k-read",
+            "project": "75000d00-0004-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-0009-4000-8000-000000000000",
+            "key": "ts-import-5-k-write",
+            "project": "75000d00-0005-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-000a-4000-8000-000000000000",
+            "key": "ts-import-5-k-read",
+            "project": "75000d00-0005-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-000b-4000-8000-000000000000",
+            "key": "ts-import-6-k-write",
+            "project": "75000d00-0006-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-000c-4000-8000-000000000000",
+            "key": "ts-import-6-k-read",
+            "project": "75000d00-0006-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-000d-4000-8000-000000000000",
+            "key": "ts-import-7-k-write",
+            "project": "75000d00-0007-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-000e-4000-8000-000000000000",
+            "key": "ts-import-7-k-read",
+            "project": "75000d00-0007-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-000f-4000-8000-000000000000",
+            "key": "ts-import-8-k-write",
+            "project": "75000d00-0008-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0010-4000-8000-000000000000",
+            "key": "ts-import-8-k-read",
+            "project": "75000d00-0008-4000-8000-000000000000",
+            "type": "read"
+        },
+        {
+            "id": "75000d01-0011-4000-8000-000000000000",
+            "key": "ts-import-9-k-write",
+            "project": "75000d00-0009-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0012-4000-8000-000000000000",
+            "key": "ts-import-10-k-write",
+            "project": "75000d00-000a-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0013-4000-8000-000000000000",
+            "key": "ts-import-11-k-write",
+            "project": "75000d00-000b-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000d01-0014-4000-8000-000000000000",
+            "key": "ts-import-12-k-write",
+            "project": "75000d00-000c-4000-8000-000000000000",
+            "type": "write"
+        }
+    ]
+}

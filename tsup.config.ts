@@ -6,12 +6,30 @@ export default defineConfig([
     {
         // `pure` is a SECOND entry, not a re-export of the first: the point is a
         // module graph that never reaches the HTTP client or the persisted
-        // stores, and one bundle containing both would defeat that.
-        entry: ['src/index.ts', 'src/pure.ts'],
+        // stores, and one bundle containing both would defeat that. `import` is
+        // the one-time translation import (MIG-9), for Node only: it needs a key
+        // that can write, so it is in neither the main entry nor the browser build.
+        entry: ['src/index.ts', 'src/pure.ts', 'src/import.ts'],
         format: ['esm', 'cjs'],
         dts: true,
         sourcemap: true,
         clean: true,
+        target: 'es2021',
+        treeshake: true,
+        splitting: false,
+        minify: false,
+    },
+
+    // The `langsys-import` command, over the import entry: one CommonJS file Node runs as
+    // it is, with its dependencies external like the package build's.
+    {
+        entry: { 'langsys-import': 'src/bin/langsys-import.ts' },
+        format: ['cjs'],
+        platform: 'node',
+        banner: { js: '#!/usr/bin/env node' },
+        dts: false,
+        sourcemap: false,
+        clean: false,
         target: 'es2021',
         treeshake: true,
         splitting: false,

@@ -531,6 +531,32 @@ This core reads `i18next`, `vue-i18n` and `plain`. A file in another format (`la
 
 `convertLegacyValue`, `convertLegacyPluralForms`, `convertLegacyCall` and `createLegacyKeys` are exported from `langsys-js-typescript/pure` too, so a server or a framework bridge converts through the same code and registers the same phrase.
 
+### Keeping the translations you already have
+
+Before deleting the other languages' files, import them once, so the translations already done show in the Translation Manager as human translations instead of being machine-translated again. The import runs in Node, in a build step or a shell, because it needs a key that can write, which never belongs in a browser:
+
+```sh
+LANGSYS_PROJECT_ID=… LANGSYS_API_KEY=… npx langsys-import \
+    --source locales/en.json --target es-es=locales/es.json --target fr-fr=locales/fr.json --format vue-i18n
+```
+
+Each key of the source files registers as the phrase `t()` registers for it, with the same key's value in each target locale, converted the same way, as its translation. A value that is missing, empty, or that the conversion cannot express is not a translation: the phrase registers without it, that locale is left for machine translation, and the command lists it. Past the organization's human-translation word limit, the rest are left for machine translation as well, and the command counts them. A locale the project does not target, its base locale included, stops the import before anything is sent. `--dry-run` lists what would be sent with no key and no request; `--namespaces` reads each file as an i18next namespace named after it; `--help` lists the rest.
+
+The same import is a function, from `langsys-js-typescript/import`:
+
+```ts
+import { importLegacyTranslations } from 'langsys-js-typescript/import';
+
+const result = await importLegacyTranslations({
+    projectid, key,
+    source: [{ name: 'locales/en.json', format: 'vue-i18n', data: en }],
+    targets: { 'es-es': [{ name: 'locales/es.json', format: 'vue-i18n', data: es }] },
+});
+// result.success, result.humanTranslationsSaved, result.humanTranslationsSkipped, result.skipped
+```
+
+A key that may not write sends nothing and answers `reason: 'not_write_enabled'`; a batch the API refuses stops the import with `reason: 'send_failed'` and the API's reason in `errors`. `planLegacyImport(source, targets)` answers what would be sent, with no key.
+
 ## Server messages
 
 A Langsys server SDK leaves your framework's error response exactly as it is and attaches translatable entries beside it. Laravel, for example, puts them under `langsys_errors` next to its own `message` and `errors`. An entry is the framework's own sentence as a `template`, with the field's label written in and `{name}` markers for values such as numbers, plus the `params` that fill it. `message` is that sentence already filled. `field` and `code` are the framework's own, passed through unchanged: Laravel's rule name, Pydantic's error `type`, Django's `code`.

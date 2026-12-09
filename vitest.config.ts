@@ -13,6 +13,7 @@ const CLONE_TIER = [
     'tests/contract-api.test.ts',
     'tests/contract-block-content.test.ts',
     'tests/contract-catalog-revalidation.test.ts',
+    'tests/contract-import.test.ts',
     'tests/contract-hint-lane.test.ts',
     'tests/contract-icu.test.ts',
     'tests/contract-phrase-exclusion.test.ts',
