@@ -34,10 +34,22 @@ const formatLocale = (locale: string) => locale.toLowerCase().replaceAll('_', '-
 /**
  * A project owner's read of a seed the stand-in holds, answered as the clone answers it: the key
  * listing, the project's settings, the catalog at a locale, the catalog's rows, a block's markup,
- * and a phrase's translation at the base locale. Null when the read
- * is not one of those, or the token is not the project's owner's.
+ * and a phrase's translation at the base locale. A project whose key is seeded `usage_exhausted`
+ * answers each of them 402 `api_units_limit_exceeded`, as the API charges an owner's reads to the
+ * project's organization. Null when the read is not one of those, or the token is not the
+ * project's owner's.
  */
 function ownerRead(seed: SeedDocument, r: Received): [number, unknown] | null {
+    const answer = ownerAnswer(seed, r);
+    if (!answer || answer[0] !== 200) return answer;
+    const token = /^Bearer (.+)$/.exec(String(r.headers.authorization ?? ''))?.[1];
+    const spent = seed.projects.filter((p) => p.user?.token === token && seed.keys.some((k) => k.project === p.id && k.usage_exhausted));
+    if (!spent.length) return answer;
+    const message = 'Monthly API usage units limit exceeded. Upgrade your plan to continue.';
+    return [402, { status: false, error: { message, code: 'api_units_limit_exceeded', template: message } }];
+}
+
+function ownerAnswer(seed: SeedDocument, r: Received): [number, unknown] | null {
     if (r.method !== 'GET') return null;
     const token = /^Bearer (.+)$/.exec(String(r.headers.authorization ?? ''))?.[1];
     const owned = seed.projects.filter((p) => p.user?.token === token);

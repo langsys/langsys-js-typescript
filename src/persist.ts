@@ -114,8 +114,18 @@ export interface PersistScoped<T> {
      * Set the value and name whose it is, in `owns`'s terms. It is persisted
      * only while the cache is scoped to a scope that owner owns, now or once
      * `scope()` points there, never under another scope's key.
+     *
+     * `record` belongs to this exact value (a catalog's ETag, CACHE-3). It is
+     * held while the signal holds this value or an `edit` of it, saved beside
+     * it under the companion key, and dropped by any other write.
      */
-    setOwned: (value: T, owner: string) => void;
+    setOwned: (value: T, owner: string, record?: string) => void;
+    /**
+     * The record that came with the value the signal holds now: given to
+     * `setOwned` with it, or saved beside it and read back with it by `scope()`.
+     * `undefined` once anything else has been written.
+     */
+    record: () => string | undefined;
     /**
      * Name whose the value already held is, after a plain `set` put it there.
      * When the owner does not own the current scope, a plain write saved under
@@ -158,17 +168,55 @@ export interface PersistScoped<T> {
  * by its bare locale, since one can arrive before `init()` names the project: a seed or a fetch published while the cache
  * is scoped to another locale renders, but is never saved as that locale's
  * catalog, and scoping to its own locale later keeps and saves it.
+ *
+ * A value may come with a record that belongs to it alone (`setOwned`'s
+ * `record`), saved under `recordPrefix` beside the value's key. The two are
+ * written together: the record held for a key is removed before the value is
+ * written and saved only once the value is, so a value that fails to save
+ * (a full storage quota) never leaves a record naming an older value. A
+ * record is read back only with the value saved beside it.
  */
 export function persistScoped<T>(
     keyPrefix: string,
     initial: T,
     supersedes: string[] = [],
     owns: (owner: string, scope: string) => boolean = (owner, scope) => owner === scope,
-    qualify: (owner: string, scope: string) => string = (owner) => owner
+    qualify: (owner: string, scope: string) => string = (owner) => owner,
+    recordPrefix: string = `${keyPrefix}~record`
 ): PersistScoped<T> {
     const signal = createSignal<T>(initial);
     let currentKey: string | null = null;
     let currentScope: string | null = null;
+    // The record that belongs to the value the signal holds, and that value. A
+    // write of any other value drops it, except an `edit`, which carries it to
+    // the edited value: the value changed in place by its owner is still the one
+    // the record came with.
+    let held: { value: T; record: string } | null = null;
+    const recordKeyOf = (key: string): string => `${recordPrefix}${key.slice(keyPrefix.length)}`;
+    const recordFor = (value: T): string | undefined => (held !== null && Object.is(held.value, value) ? held.record : undefined);
+    /** Write a value and the record that belongs to it, record last. Throws when the value cannot be written. */
+    const save = (target: PersistStorage, key: string, value: T): void => {
+        const recordKey = recordKeyOf(key);
+        // Cleared first, and a storage that cannot clear it writes nothing: the
+        // value saved after it would otherwise be read back with this record.
+        // An empty record is none, for a minimal adapter with no `removeItem`.
+        if (target.removeItem) target.removeItem(recordKey);
+        else target.setItem(recordKey, '');
+        target.setItem(key, JSON.stringify(value));
+        const record = recordFor(value);
+        if (record === undefined) return;
+        try {
+            target.setItem(recordKey, record);
+        } catch {
+            // Quota: the value is saved without its record, which only costs a full fetch.
+        }
+    };
+    /** What a key and its record hold now, to put back if a plain write there turns out not to be its scope's. */
+    const snapshotOf = (target: PersistStorage, key: string): { key: string; prior: string | null; priorRecord: string | null } => ({
+        key,
+        prior: target.getItem(key),
+        priorRecord: target.getItem(recordKeyOf(key)),
+    });
     // Whose value the signal holds, as `setOwned` named it: `undefined` when no
     // writer said. A labelled value is persisted only under a scope that owner
     // owns, so a catalog published for one locale while the cache is scoped to
@@ -215,23 +263,29 @@ export function persistScoped<T>(
     // the value was last labelled. A plain `set` cannot say whose value it is, so
     // it is saved as an edit of the current one; if `claim` then names another
     // owner, the write was not this scope's, and the key gets back what it held.
-    let undo: { key: string; prior: string | null } | null = null;
+    let undo: { key: string; prior: string | null; priorRecord: string | null } | null = null;
+    // Set while `scope()` adopts the copy stored under the key it moves to: the
+    // value is what that key already holds, so nothing is written back.
+    let adopting = false;
 
     signal.subscribe((value) => {
         emissions += 1;
+        // A record belongs to one value, so a write of any other drops it. An
+        // `edit` has already carried it to the edited value.
+        if (held !== null && !Object.is(held.value, value)) held = null;
         // `subscribe` fires immediately with the current value, so emission 1
         // is creation, not a write.
         if (!everScoped && emissions > 1) seededBeforeScope = true;
         const plain = emissions > 1 && !labelling && !editing && !resetting;
         if (plain) plainSinceLabel = true;
         if (labelling || resetting) plainSinceLabel = false;
-        if (!currentKey || resetting || !ownsCurrent()) return;
+        if (!currentKey || resetting || adopting || !ownsCurrent()) return;
         const target = activeStorage();
         if (!target) return;
         try {
             if (labelling) undo = null;
-            else if (plain && undo?.key !== currentKey) undo = { key: currentKey, prior: target.getItem(currentKey) };
-            target.setItem(currentKey, JSON.stringify(value));
+            else if (plain && undo?.key !== currentKey) undo = snapshotOf(target, currentKey);
+            save(target, currentKey, value);
         } catch {
             // Quota / serialization failure — in-memory stays authoritative.
         }
@@ -243,6 +297,7 @@ export function persistScoped<T>(
 
         const storage = activeStorage();
         const stored = key && storage ? readStored(storage, key) : undefined;
+        const storedRecord = key && storage && stored !== undefined ? readRecord(storage, recordKeyOf(key)) : undefined;
         const hadScope = everScoped;
 
         currentKey = key;
@@ -266,7 +321,7 @@ export function persistScoped<T>(
             const target = activeStorage();
             if (target) {
                 try {
-                    target.setItem(key, JSON.stringify(signal.get()));
+                    save(target, key, signal.get());
                 } catch {
                     // Quota — in-memory stays authoritative.
                 }
@@ -282,8 +337,8 @@ export function persistScoped<T>(
             const target = activeStorage();
             if (target) {
                 try {
-                    if (owner === undefined) undo = { key, prior: target.getItem(key) };
-                    target.setItem(key, JSON.stringify(signal.get()));
+                    if (owner === undefined) undo = snapshotOf(target, key);
+                    save(target, key, signal.get());
                 } catch {
                     // Quota — in-memory stays authoritative.
                 }
@@ -293,11 +348,14 @@ export function persistScoped<T>(
 
         if (stored !== undefined) {
             owner = next as string;
+            held = storedRecord === undefined ? null : { value: stored as T, record: storedRecord };
             labelling = true;
+            adopting = true;
             try {
                 signal.set(stored as T);
             } finally {
                 labelling = false;
+                adopting = false;
             }
             return;
         }
@@ -315,21 +373,39 @@ export function persistScoped<T>(
         }
     };
 
-    const setOwned = (value: T, valueOwner: string): void => {
+    const setOwned = (value: T, valueOwner: string, record?: string): void => {
+        const again = Object.is(value, signal.get());
+        const before = held?.record;
         owner = valueOwner;
         narrowOwner();
+        held = record === undefined ? null : { value, record };
         labelling = true;
         try {
             signal.set(value);
         } finally {
             labelling = false;
         }
+        // The value held, published again, emits nothing. When its record changed it is saved
+        // here, with the value: the copy stored may not be this one (a save that failed), and a
+        // record must never be saved beside another value.
+        if (!again || before === held?.record || !currentKey || !ownsCurrent()) return;
+        const target = activeStorage();
+        if (!target) return;
+        try {
+            undo = null;
+            save(target, currentKey, value);
+        } catch {
+            // Quota — in-memory stays authoritative.
+        }
     };
 
     const edit = (change: (value: T) => T): void => {
         editing = true;
         try {
-            signal.update(change);
+            const before = signal.get();
+            const next = change(before);
+            if (held !== null && Object.is(held.value, before)) held = { value: next, record: held.record };
+            signal.set(next);
         } finally {
             editing = false;
         }
@@ -348,10 +424,14 @@ export function persistScoped<T>(
         try {
             if (pending.prior !== null) target.setItem(pending.key, pending.prior);
             else target.removeItem?.(pending.key);
+            // The record last, once its value is back: `save` cleared it for the plain write.
+            if (pending.priorRecord) target.setItem(recordKeyOf(pending.key), pending.priorRecord);
         } catch {
             // Unwritable storage — nothing to restore.
         }
     };
+
+    const record = (): string | undefined => recordFor(signal.get());
 
     // Drop the unscoped keys this replaces, once, when identity first arrives.
     // They can never be read again, and a stale catalog left in localStorage
@@ -372,6 +452,7 @@ export function persistScoped<T>(
         return {
             signal,
             setOwned,
+            record,
             edit,
             claim,
             scope: (next) => {
@@ -381,7 +462,17 @@ export function persistScoped<T>(
         };
     }
 
-    return { signal, scope, setOwned, edit, claim };
+    return { signal, scope, setOwned, record, edit, claim };
+}
+
+/** The record saved under a record key; an empty one is none. */
+function readRecord(storage: PersistStorage, recordKey: string): string | undefined {
+    try {
+        const raw = storage.getItem(recordKey);
+        return raw ? raw : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /** Current key first, then the legacy one. `undefined` means "nothing usable stored". */

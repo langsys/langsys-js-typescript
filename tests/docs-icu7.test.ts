@@ -23,8 +23,18 @@ import { ICU_CONSTRUCT, scanSurface, shippedFiles, surfaceName, type ExemptPassa
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-/** Each built bundle holds MIG-4's converter, whose code writes the plural it registers. */
-const BUNDLES = ['dist/index.js', 'dist/index.mjs', 'dist/pure.js', 'dist/pure.mjs', 'dist/langsys.browser.global.js', 'dist/langsys.browser.mjs'];
+/** Each built bundle holds MIG-4's converter, whose code writes the plural it registers; the import's and the command's convert the files they send. */
+const BUNDLES = [
+    'dist/index.js',
+    'dist/index.mjs',
+    'dist/pure.js',
+    'dist/pure.mjs',
+    'dist/import.js',
+    'dist/import.mjs',
+    'dist/langsys-import.js',
+    'dist/langsys.browser.global.js',
+    'dist/langsys.browser.mjs',
+];
 
 /** The three roles ICU has in documentation, as named passages. */
 const EXEMPT: readonly ExemptPassage[] = [
@@ -187,6 +197,7 @@ describe('ICU-7: documentation shows phrases flat', () => {
             'dist/index.d.ts',
             'dist/index.d.mts',
             'dist/pure.d.ts',
+            'dist/import.d.ts',
             ...BUNDLES,
             'example/index.html',
             '_dev_/PUBLISHING.md',
@@ -228,7 +239,7 @@ describe('ICU-7: documentation shows phrases flat', () => {
 
     it('names every declaration file it reads as an entry or as a chunk whose hash it replaces', () => {
         const declarations = SURFACES.filter((p) => /\.d\.m?ts$/.test(p)).map(surfaceName);
-        expect([...new Set(declarations)].sort()).toEqual(['dist/index.d.ts', 'dist/pure-[hash].d.ts', 'dist/pure.d.ts']);
+        expect([...new Set(declarations)].sort()).toEqual(['dist/import.d.ts', 'dist/index.d.ts', 'dist/legacy-keys-[hash].d.ts', 'dist/pure-[hash].d.ts', 'dist/pure.d.ts']);
     });
 
     it('writes no plural, select or selectordinal into a phrase, outside the named exempt passages', () => {

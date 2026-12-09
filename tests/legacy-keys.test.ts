@@ -252,6 +252,42 @@ describe('the mode in t()', () => {
         expect(text).toContain('cart.count');
     });
 
+    describe('MIG-4: a key hit prints its number params as plain digits', () => {
+        const NUMBERS: LegacyKeyFile[] = [
+            { name: 'en.json', format: 'i18next', data: { footer: { copy: '© {{year}} Northwind' }, cart: { items_one: '{{count}} item', items_other: '{{count}} items' } } },
+        ];
+        const grouped = (n: number, locale: string) => new Intl.NumberFormat(locale).format(n);
+
+        it.each(['en', 'fr', 'de'])('in %s: the key renders 2026 and a count of 1234 plain; the same text as a literal renders grouped', (locale) => {
+            // Each locale groups both numbers, so plain and grouped differ here.
+            expect([grouped(2026, locale), grouped(1234, locale)]).not.toContain('2026');
+            expect(grouped(1234, locale)).not.toBe('1234');
+            currentlyLoadedLocale.set(locale);
+            tr.setLegacyKeys(NUMBERS);
+            expect(t('footer.copy', { year: 2026 })).toBe('© 2026 Northwind');
+            expect(t('cart.items', { count: 1234 })).toBe('1234 items');
+            expect(t('cart.items', { count: 1 })).toBe('1 item');
+            // The same text called as a literal is not a key hit: a miss of the files, formatted for the locale.
+            expect(t('© {year} Northwind', { year: 2026 })).toBe(`© ${grouped(2026, locale)} Northwind`);
+            expect(t('{count, plural, one {# item} other {# items}}', { count: 1234 })).toBe(`${grouped(1234, locale)} items`);
+            // Control: with the mode off, the literal is grouped as well.
+            tr.setLegacyKeys(null);
+            expect(t('© {year} Northwind', { year: 2026 })).toBe(`© ${grouped(2026, locale)} Northwind`);
+        });
+
+        it('a served translation of a key renders its numbers plain too, and what registers is unchanged', () => {
+            currentlyLoadedLocale.set('fr');
+            sTranslations.set({
+                __uncategorized__: { __category__: '__uncategorized__', __symbol__: '__uncategorized__' },
+                footer: { __category__: 'footer', __symbol__: 'footer', '© {year} Northwind': '© {year} Northwind SAS' },
+            } as never);
+            tr.setLegacyKeys(NUMBERS);
+            expect(t('footer.copy', { year: 2026 })).toBe('© 2026 Northwind SAS');
+            t('cart.items', { count: 1234 });
+            expect(queued().map((q) => [q.category, q.token])).toEqual([['cart', '{count, plural, one {# item} other {# items}}']]);
+        });
+    });
+
     it('MIG-6: a changed value is simply a new phrase', () => {
         tr.setLegacyKeys([{ name: 'en.json', data: { cta: { buy: 'Buy now' } } }]);
         t('cta.buy');

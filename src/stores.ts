@@ -3,6 +3,7 @@ import { persistScoped } from './persist.js';
 import { canonicalizeLocale } from './locale.js';
 import type { iCategories } from './types/translations.js';
 import type { iLangsysConfig } from './types/config.js';
+import { CATALOG_CAPABILITIES, isSendableEtag } from './catalog-etag.js';
 
 const initialTranslations: iCategories = {
     __uncategorized__: {
@@ -36,8 +37,40 @@ const catalogCache = persistScoped<iCategories>(
     // a seed can arrive before init() names the project. A locale holds no colon.
     (owner, scope) => owner === scope || owner === scope.slice(scope.lastIndexOf(':') + 1),
     // A bare locale takes the project of the first scope it meets.
-    (owner, scope) => (owner.includes(':') ? owner : `${scope.slice(0, scope.lastIndexOf(':'))}:${owner}`)
+    (owner, scope) => (owner.includes(':') ? owner : `${scope.slice(0, scope.lastIndexOf(':'))}:${owner}`),
+    // A fetched catalog's ETag, saved beside it under the same scope (CACHE-3).
+    'langsys:translations-etag'
 );
+
+/**
+ * What a fetched catalog's ETag is held with (CACHE-3): the scope it was fetched for and the
+ * request inputs that change the answer. `retired` is one of those inputs, and this core never
+ * sends it, so a record that names it was written for another request.
+ */
+interface CatalogEtagRecord {
+    scope: string;
+    etag: string;
+    capabilities: string;
+    retired: null;
+}
+
+/**
+ * The ETag to send as `If-None-Match` for a project and locale's catalog: the one that came
+ * with the catalog the page holds now, when that catalog is held whole as that scope's answer
+ * under today's request inputs. A catalog seeded, loaded from a snapshot, reset, or set by a
+ * binding has none, so it is fetched in full (CACHE-3).
+ */
+export function heldCatalogEtag(scope: string): string | undefined {
+    const raw = catalogCache.record();
+    if (raw === undefined) return undefined;
+    try {
+        const record = JSON.parse(raw) as Partial<CatalogEtagRecord>;
+        if (record.scope !== scope || record.capabilities !== CATALOG_CAPABILITIES || record.retired !== null) return undefined;
+        return isSendableEtag(record.etag) ? record.etag : undefined;
+    } catch {
+        return undefined;
+    }
+}
 
 /**
  * The request scope the current code renders in, as the two signals below need
@@ -96,6 +129,17 @@ export const sTranslations: Signal<iCategories> = followScope(catalogCache.signa
  * that locale's catalog.
  */
 export const publishCatalog = (catalog: iCategories, owner: string): void => catalogCache.setOwned(catalog, owner);
+
+/**
+ * Publish a catalog the API answered for a scope, with the ETag it came with, if any. The
+ * ETag is held with this catalog alone, and saved beside it wherever it is saved: any other
+ * write of the catalog drops it, except the core's own edits (CACHE-3). Publishing the
+ * catalog already held, after a `304`, keeps it and records the ETag it now goes by.
+ */
+export const publishFetchedCatalog = (catalog: iCategories, scope: string, etag: string | undefined): void => {
+    const record: CatalogEtagRecord | undefined = etag === undefined ? undefined : { scope, etag, capabilities: CATALOG_CAPABILITIES, retired: null };
+    catalogCache.setOwned(catalog, scope, record && JSON.stringify(record));
+};
 
 /**
  * Change the page's catalog in place, keeping whose it is: the core's own

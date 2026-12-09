@@ -35,6 +35,7 @@ Values are converted to Langsys syntax as they are read:
   - `plain`: no plurals, so a `|` is text.
 
   A plural's argument is `count`, so pass `{ count }` in params.
+- **Numbers print as plain digits on a key hit**, the way i18next and vue-i18n print them: `© {{year}}` with `{ year: 2026 }` shows `© 2026` in every locale, never `© 2,026`, and a count of 1234 shows `1234 items` while still selecting its plural branch. This holds for the key's translation too, and changes nothing that registers. A call that is not a key hit, a miss included, formats numbers for the locale, as `t()` always does. A styled argument (`{n, number, percent}`) and a date format as usual.
 - **What the conversion can't express** registers exactly as written, and a warning names the file and key: a `|` in a `plain` file, `:Name`, or a formatted `%(amount).2f`.
 
 **Other formats are refused.** `laravel`, `rails-i18n`, `gettext`, or a file named `.php`, `.yml`, `.po` or `.mo`: `init()` throws `LegacyFormatError`, naming the format and the file. Those belong to other SDKs' migration paths.
@@ -42,6 +43,27 @@ Values are converted to Langsys syntax as they are read:
 **It is a migration tool, not a permanent mode.** Leave `legacyKeys` unset once the migration is done, and `t()` does no key lookup at all.
 
 A server or a framework bridge that reads its own files converts through the same code, so it registers the same phrase. `createLegacyKeys(files)`, `convertLegacyValue`, `convertLegacyPluralForms` and `convertLegacyCall` are exported from the main entry and from `langsys-js-typescript/pure`.
+
+## `langsys-import`: keep the translations already done
+
+Before the other languages' files are deleted, import them **once**, so their translations show in the Translation Manager as human translations instead of being machine-translated again. It runs in Node (a build step, a shell): it needs a key that can write, which never goes in a browser bundle.
+
+```sh
+# LANGSYS_PROJECT_ID and LANGSYS_API_KEY from the environment (a CI secret, an env file), never typed on the line.
+npx -p langsys-js-typescript langsys-import \
+    --source locales/en.json --target es-es=locales/es.json --format vue-i18n
+```
+
+Run it as `npx -p langsys-js-typescript langsys-import`: a bare `npx langsys-import` in a folder without the package installed would fetch whatever registry package has that name and hand it the key.
+
+- Each source key registers as **the phrase `t()` registers for that key**, with the same key's target value, converted the same way, as its translation. So once the files are gone, `t('checkout.submit')` finds the translation the import stored.
+- A source value the conversion cannot express registers as written, as `t()` registers it, and the command lists it with its file: rewrite it as Langsys source text.
+- A target value that is missing, empty or not converted is **not a translation**: the phrase registers alone, that locale is left for machine translation, and the command lists it.
+- Past the organization's human-translation word limit, the rest are left for machine translation, and counted.
+- A locale the project does not target, **its base locale included**, stops the import before any phrase is sent.
+- `--dry-run` shows what would be sent, with no key; `--namespaces` reads each file as an i18next namespace named after it.
+
+The function behind it is `importLegacyTranslations({ projectid, key, source, targets })` from `langsys-js-typescript/import`, with `planLegacyImport(source, targets)` for the dry run. A key that may not write answers `reason: 'not_write_enabled'` and sends nothing.
 
 ## Catalog snapshots
 

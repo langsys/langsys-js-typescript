@@ -1,4 +1,4 @@
-import { LangsysAppAPI, type LangsysConfigurationError } from './api.js';
+import { LangsysAppAPI, type CatalogResponse, type LangsysConfigurationError } from './api.js';
 import { recordMissForDiscovery } from './discovery.js';
 import { isServerCollectedPhrase } from './served-source.js';
 import { warnUnregistered } from './notices.js';
@@ -12,7 +12,7 @@ import { createLegacyKeys, type LegacyKeyFile, type LegacyKeys } from './legacy-
 import { canonicalizeLocale } from './locale.js';
 import { Logger, logger } from './logger.js';
 import { createSignal, type Signal } from './signal.js';
-import { batchLimit, catalogScopeOf, catalogUnavailable, pageCatalog, pageLocale, currentlyLoadedLocale, discoveryBaseLocaleOnly, editCatalog, navigationEpoch, publishCatalog, scopeCatalogCache, setLoadedLocale, setWriteEnabled, sTranslations, writeEnabled } from './stores.js';
+import { batchLimit, catalogScopeOf, catalogUnavailable, heldCatalogEtag, pageCatalog, pageLocale, currentlyLoadedLocale, discoveryBaseLocaleOnly, editCatalog, navigationEpoch, publishFetchedCatalog, scopeCatalogCache, setLoadedLocale, setWriteEnabled, sTranslations, writeEnabled } from './stores.js';
 import type { ResponseObject } from './types/api.js';
 import type { iLangsysConfig } from './types/config.js';
 import type { TFunction } from './types/translation-fn.js';
@@ -482,7 +482,8 @@ export class Translations {
 
         // In the legacy-key mode the argument is resolved as a key first (MIG-2):
         // a hit becomes the key's converted source value, never the key string.
-        if (this.legacyKeys) ({ phrase, category } = this.resolveLegacyKey(phrase, category));
+        let keyHit = false;
+        if (this.legacyKeys) ({ phrase, category, keyHit } = this.resolveLegacyKey(phrase, category));
 
         const cats = view.catalog();
         // '__uncategorized__' is a server-internal bucket name used only
@@ -544,8 +545,9 @@ export class Translations {
         // Interpolated with or without params. Returning early without them
         // rendered a select or plural as its raw source, where ICU-1 renders the
         // `other` branch and ICU-3 shows `{count}` in place of a `#` with no count.
-        // Plain text, braces included, comes back exactly as written.
-        return interpolate(translated, params ?? {}, view.locale());
+        // Plain text, braces included, comes back exactly as written. A key hit prints its
+        // numbers as plain digits, as the framework the key came from printed them (MIG-4).
+        return interpolate(translated, params ?? {}, view.locale(), keyHit ? { plainNumbers: true } : {});
     }
 
     /**
@@ -588,18 +590,18 @@ export class Translations {
      * the conversion does not recognise registers as written and warns at every
      * log level, naming the file and the key (MIG-4).
      */
-    private resolveLegacyKey(arg: string, category: string): { phrase: string; category: string } {
+    private resolveLegacyKey(arg: string, category: string): { phrase: string; category: string; keyHit: boolean } {
         const hit = this.legacyKeys!.resolve(arg);
         if (!hit) {
             if (logger.debugEnabled && this.warnOnce(`miss\0${arg}`)) {
                 logger.warn(`"${arg}" is not a key in the legacy source files, so it registers as literal source text.`);
             }
-            return { phrase: arg, category };
+            return { phrase: arg, category, keyHit: false };
         }
         if (!hit.recognised && this.warnOnce(`value\0${hit.file}\0${hit.key}`)) {
             logger.warn(`The legacy key "${hit.key}" in ${hit.file} ${hit.issue}, so its value registers exactly as written.`);
         }
-        return { phrase: hit.phrase, category: category || hit.category || '' };
+        return { phrase: hit.phrase, category: category || hit.category || '', keyHit: true };
     }
 
     private warnOnce(key: string): boolean {
@@ -1394,8 +1396,11 @@ export class Translations {
      * one, persist it under the new locale's cache key, and stamp the new locale as loaded,
      * so `change()` would not fetch that locale for another 60s. A superseded response still
      * resolves true or false, which `fetchCatalog` records against its own pair (CACHE-2).
+     *
+     * When the page holds this scope's catalog whole, as the API answered it, the request names
+     * it by its ETag, and a `304` keeps it (CACHE-3). `revalidate` false asks in full.
      */
-    private async getTranslations(): Promise<boolean> {
+    private async getTranslations(revalidate = true): Promise<boolean> {
         if (!LangsysAppAPI.config.projectid && this.config.projectid) {
             LangsysAppAPI.setup(this.config);
         }
@@ -1403,11 +1408,12 @@ export class Translations {
         const locale = this.locale;
         const scope = this.catalogScope(locale);
         const current = () => locale === this.locale && scope === this.catalogScope(this.locale);
+        const etag = revalidate ? heldCatalogEtag(scope) : undefined;
 
-        let response: ResponseObject;
+        let response: CatalogResponse;
         try {
             // The page's catalog, under the page's key, even when the change starts inside a scope (SRV-2).
-            response = await LangsysAppAPI.getTranslations(locale, { credentials: LangsysAppAPI.moduleCredentials() });
+            response = await LangsysAppAPI.getTranslations(locale, { credentials: LangsysAppAPI.moduleCredentials(), etag });
         } catch (err) {
             // `send()` already turns a network failure into an error envelope, so this
             // is the client itself throwing. Still an expected condition (WIRE-4), and
@@ -1427,10 +1433,28 @@ export class Translations {
             return !response.errors;
         }
 
+        if (response.notModified) {
+            // A 304 keeps the catalog its request named. Naming none, it leaves nothing to keep,
+            // which is a failed fetch.
+            if (etag === undefined) {
+                this.debug.error('Catalog answered 304 Not Modified to a request that named no catalog');
+                this.markCatalogUnavailable();
+                return false;
+            }
+            // The catalog named is no longer the one held: something replaced it while the
+            // request was out (a seed, a snapshot, a binding's own). The 304 confirms a catalog
+            // the page no longer has, so ask again in full.
+            if (heldCatalogEtag(scope) !== etag) {
+                this.debug.log('Catalog answered 304 for a catalog no longer held; fetching it in full', { scope });
+                return this.getTranslations(false);
+            }
+        }
+
         // Envelope-level, alongside `words` / `untranslated_words` — never
         // inside `data`, which IS the category map. Refreshed on every catalog
         // fetch so a capability change (a grant arriving, an IP allow-list
-        // edit) is picked up without re-running init.
+        // edit) is picked up without re-running init. A 304 has no envelope:
+        // `getTranslations` read both flags from its headers (CACHE-3).
         this.applyWriteEnabled(answeredWriteDecision(response));
 
         // Project policy, re-read on every fetch so a mid-session flip is picked up
@@ -1445,6 +1469,24 @@ export class Translations {
             this.debug.error('Error', response.errors[0]);
             this.markCatalogUnavailable();
             return false;
+        }
+
+        if (response.notModified) {
+            // The catalog held is current: keep it, as if the same body had arrived (CACHE-3).
+            // Published again only when the 304 names it by another ETag, which is then the one
+            // saved beside it; the same object emits nothing, so nothing re-renders. After an
+            // outage it is published as a new object, as a full answer would be: what rendered
+            // while the catalog could not be fetched recorded no misses, and renders again now.
+            this.debug.log('GET TRANSLATIONS ' + locale + ': not modified, keeping the catalog held');
+            const afterOutage = catalogUnavailable.get();
+            catalogUnavailable.set(false);
+            this.catalogFromSnapshot = false;
+            if (afterOutage) publishFetchedCatalog({ ...pageCatalog() }, scope, response.etag);
+            else if (response.etag !== etag) publishFetchedCatalog(pageCatalog(), scope, response.etag);
+            setTimeout(() => setLoadedLocale(locale), 100);
+            this.lastLoaded[locale] = new Date().getTime() / 1000;
+            this.readyResolve();
+            return true;
         }
 
         // An empty project serializes `data` as `[]`, not `{}`. Left as an
@@ -1488,7 +1530,8 @@ export class Translations {
         // misses normally.
         catalogUnavailable.set(false);
         this.catalogFromSnapshot = false;
-        publishCatalog(trans, this.catalogScope(locale));
+        // With the ETag it came with, or none: an answer without one leaves nothing to send (CACHE-3).
+        publishFetchedCatalog(trans, scope, response.etag);
         // Small delay so consumers see translations + locale updates on the same tick. The
         // locale is the one this catalog was fetched for, even if a switch has begun since.
         setTimeout(() => setLoadedLocale(locale), 100);

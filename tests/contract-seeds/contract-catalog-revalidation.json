@@ -1,0 +1,230 @@
+{
+    "projects": [
+        {
+            "id": "75000c00-0001-4000-8000-000000000000",
+            "title": "ts revalidation hello#1 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105501|ed47624cbcaf0857d906a3aaeb8a0b03fe7f5c80",
+                "device_id": "ts-revalidation-1"
+            }
+        },
+        {
+            "id": "75000c00-0002-4000-8000-000000000000",
+            "title": "ts revalidation hello#2 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105502|12df9d974897584f9403a8534927a7add47bd0f8",
+                "device_id": "ts-revalidation-2"
+            }
+        },
+        {
+            "id": "75000c00-0003-4000-8000-000000000000",
+            "title": "ts revalidation hello#3 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105503|908dcd23b8060d9ef371ad721b768906e9481ac0",
+                "device_id": "ts-revalidation-3"
+            }
+        },
+        {
+            "id": "75000c00-0004-4000-8000-000000000000",
+            "title": "ts revalidation hello#4 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105504|60cfb32f107d1fb664a2b57b674f18aaa16074e2",
+                "device_id": "ts-revalidation-4"
+            }
+        },
+        {
+            "id": "75000c00-0005-4000-8000-000000000000",
+            "title": "ts revalidation hello#5 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105505|51b648a7f636cc1be6503956c7d635c07b030ff7",
+                "device_id": "ts-revalidation-5"
+            }
+        },
+        {
+            "id": "75000c00-0006-4000-8000-000000000000",
+            "title": "ts revalidation hello#6 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105506|072f26beb1d87c9c17e98e085dbb06a845fa260b",
+                "device_id": "ts-revalidation-6"
+            }
+        },
+        {
+            "id": "75000c00-0007-4000-8000-000000000000",
+            "title": "ts revalidation hello#7 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105507|3863dcf58da6e3defcb8c103af3aabffa0a80b4a",
+                "device_id": "ts-revalidation-7"
+            }
+        },
+        {
+            "id": "75000c00-0008-4000-8000-000000000000",
+            "title": "ts revalidation hello#8 p1",
+            "base_locale": "en",
+            "target_locales": [
+                "es-es"
+            ],
+            "website_url": "https://site.local",
+            "phrases": [
+                {
+                    "category": "UI",
+                    "phrase": "Hello",
+                    "translations": {
+                        "es-es": "Hola"
+                    }
+                }
+            ],
+            "user": {
+                "token": "105508|b84738d4ba8807f8bd264ebca8bc59e1354b0e3f",
+                "device_id": "ts-revalidation-8"
+            }
+        }
+    ],
+    "keys": [
+        {
+            "id": "75000c01-0001-4000-8000-000000000000",
+            "key": "ts-revalidation-1-k-write",
+            "project": "75000c00-0001-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000c01-0002-4000-8000-000000000000",
+            "key": "ts-revalidation-2-k-write",
+            "project": "75000c00-0002-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000c01-0003-4000-8000-000000000000",
+            "key": "ts-revalidation-3-k-write",
+            "project": "75000c00-0003-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000c01-0004-4000-8000-000000000000",
+            "key": "ts-revalidation-4-k-write",
+            "project": "75000c00-0004-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000c01-0005-4000-8000-000000000000",
+            "key": "ts-revalidation-5-k-write",
+            "project": "75000c00-0005-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000c01-0006-4000-8000-000000000000",
+            "key": "ts-revalidation-6-k-write",
+            "project": "75000c00-0006-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000c01-0007-4000-8000-000000000000",
+            "key": "ts-revalidation-7-k-write",
+            "project": "75000c00-0007-4000-8000-000000000000",
+            "type": "write"
+        },
+        {
+            "id": "75000c01-0008-4000-8000-000000000000",
+            "key": "ts-revalidation-8-k-write",
+            "project": "75000c00-0008-4000-8000-000000000000",
+            "type": "write"
+        }
+    ]
+}

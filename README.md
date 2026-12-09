@@ -181,7 +181,7 @@ Locale identifiers are lowercase `xx-yy` throughout the SDK. Whatever form you p
 
 The signature is `t(phrase, category?, params?)` — the phrase comes first, the category is optional, params come last. The phrase is the lookup key. The first time `t('Welcome to my app', 'Home')` runs in a session that can write (see [Write capability](#write-capability)), Langsys registers the phrase in the Translation Manager under the "Home" category. On subsequent locale changes, the SDK fetches translations and `t()` returns the translated version. If no translation exists yet, you get back the original phrase — your base language stays visible while translations get filled in.
 
-In a browser the catalog is cached in `localStorage` under its project and locale (`langsys:translations:<projectid>:<locale>`), so a reload renders that project's catalog for that locale while `init()` authorizes, and the fetched catalog then replaces it. The cache holds translations only; whether the session may write is asked of the server every time. Where there is no `localStorage`, `setPersistStorage(storage)` supplies a synchronous one, such as MMKV or an in-memory mirror of AsyncStorage on React Native.
+In a browser the catalog is cached in `localStorage` under its project and locale (`langsys:translations:<projectid>:<locale>`), so a reload renders that project's catalog for that locale while `init()` authorizes, and the fetched catalog then replaces it. The catalog's `ETag` is saved beside it (`langsys:translations-etag:<projectid>:<locale>`), and the next fetch sends it as `If-None-Match`: while nothing has changed the API answers `304 Not Modified` with no body, and the catalog held is kept rather than downloaded again. A catalog that changed is answered in full and replaces it. Only a catalog held whole, as the API answered it, is named this way; one seeded, loaded from a snapshot or set by a binding is fetched in full. The cache holds translations only; whether the session may write is asked of the server every time, and a `304` answers it in its headers. Where there is no `localStorage`, `setPersistStorage(storage)` supplies a synchronous one, such as MMKV or an in-memory mirror of AsyncStorage on React Native.
 
 #### Compile-time-checked interpolation
 
@@ -525,11 +525,40 @@ Values are converted to Langsys syntax as they are read:
     - `plain`, the default: no plurals, so a `|` is text.
 - **Anything the conversion cannot express**, such as a `|` in a `plain` file, `:Name`, or a formatted `%(amount).2f`, registers exactly as written and logs a warning naming the file and key.
 
-A plural's argument is `count`, so pass `{ count }` in params. `name` is what errors report. `namespace` makes a per-namespace file answer only keys under that prefix, with the namespace as their category. With several files, the first that holds a key answers.
+A plural's argument is `count`, so pass `{ count }` in params. A key hit prints its number params as plain digits, the way i18next and vue-i18n print them: `© {{year}}` with `{ year: 2026 }` shows `© 2026` in every locale, never `© 2,026`, and a count of 1234 shows `1234 items`. That holds for the key's translation too. A call that is not a key hit, a miss included, formats numbers for the locale. `name` is what errors report. `namespace` makes a per-namespace file answer only keys under that prefix, with the namespace as their category. With several files, the first that holds a key answers.
 
 This core reads `i18next`, `vue-i18n` and `plain`. A file in another format (`laravel`, `rails-i18n`, `gettext`, or a name ending `.php`, `.yml`, `.po` or `.mo`) makes `init` throw `LegacyFormatError`, naming the format and the file. Leave `legacyKeys` unset once the migration is done, and `t()` does no key lookup at all.
 
 `convertLegacyValue`, `convertLegacyPluralForms`, `convertLegacyCall` and `createLegacyKeys` are exported from `langsys-js-typescript/pure` too, so a server or a framework bridge converts through the same code and registers the same phrase.
+
+### Keeping the translations you already have
+
+Before deleting the other languages' files, import them once, so the translations already done show in the Translation Manager as human translations instead of being machine-translated again. The import runs in Node, in a build step or a shell, because it needs a key that can write, which never belongs in a browser:
+
+```sh
+# LANGSYS_PROJECT_ID and LANGSYS_API_KEY come from the environment: a CI secret, or an env file the shell loads.
+npx -p langsys-js-typescript langsys-import \
+    --source locales/en.json --target es-es=locales/es.json --target fr-fr=locales/fr.json --format vue-i18n
+```
+
+`-p langsys-js-typescript` runs the command this package installs, never a registry package that happens to be named `langsys-import`, which would receive the key.
+
+Each key of the source files registers as the phrase `t()` registers for it, with the same key's value in each target locale, converted the same way, as its translation. A source value the conversion cannot express registers as written, as `t()` registers it, and the command lists it with its file. A target value that is missing, empty, or that the conversion cannot express is not a translation: the phrase registers without it, that locale is left for machine translation, and the command lists it. Past the organization's human-translation word limit, the rest are left for machine translation as well, and the command counts them. A locale the project does not target, its base locale included, stops the import before any phrase is sent. `--dry-run` lists what would be sent with no key and no request; `--namespaces` reads each file as an i18next namespace named after it; `--help` lists the rest.
+
+The same import is a function, from `langsys-js-typescript/import`:
+
+```ts
+import { importLegacyTranslations } from 'langsys-js-typescript/import';
+
+const result = await importLegacyTranslations({
+    projectid, key,
+    source: [{ name: 'locales/en.json', format: 'vue-i18n', data: en }],
+    targets: { 'es-es': [{ name: 'locales/es.json', format: 'vue-i18n', data: es }] },
+});
+// result.success, result.humanTranslationsSaved, result.humanTranslationsSkipped, result.skipped
+```
+
+A key that may not write sends nothing and answers `reason: 'not_write_enabled'`; a batch the API refuses stops the import with `reason: 'send_failed'` and the API's reason in `errors`. `planLegacyImport(source, targets)` answers what would be sent, with no key.
 
 ## Server messages
 
@@ -618,7 +647,7 @@ On the client, hydrate with `LangsysApp.seedCatalog(seed.catalog, seed.locale, s
 
 - **`scopeFromSeed(seed)`** rebuilds the server's scope on the client, synchronously, from the seed the page carries: for a hydration render that must read what the server read, in a provider that cannot await. It sends nothing itself; its render's misses and blocks go to the page, which skips what the server collected.
 - **Wrap `scope.t`, not `tSignal.get()`.** The `t` that `tSignal.get()` returns inside `run()` reads the catalog when it is called, so a component calling it later, outside `run()`, reads the page's catalog. `scope.t` is the scope's wherever it is called.
-- **`createRequestScope({ locale, catalog?, url?, credentials? })`** resolves once the scope's catalog is in hand. That's the `catalog` you pass, or a fetch. A fetch is made at most once per request and shared read-only with scopes rendering the same locale under the same credentials for a minute. A failed fetch renders source text and records nothing.
+- **`createRequestScope({ locale, catalog?, url?, credentials? })`** resolves once the scope's catalog is in hand. That's the `catalog` you pass, or a fetch. A fetch is made at most once per request and shared read-only with scopes rendering the same locale under the same credentials for a minute. After that minute the next scope sends the catalog's `ETag`, and a `304 Not Modified` keeps the catalog for another minute without downloading it; a catalog with an `ETag` is held for this until no scope has asked for it in ten minutes. A failed fetch records nothing and renders the catalog held for that key and locale, or source text when none is held. For 3 seconds after it, doubling on each failure in a row up to 5 minutes, scopes for that key and locale are answered the same way without a fetch.
 - **`credentials: { projectid, key, writeGrant? }`** is for a process that renders for more than one project. The scope's catalog fetch and its `close()` go out under them wherever they run, and so does every request the render makes, however renders interleave, once `setRequestScopeStorage` has an `AsyncLocalStorage`. Without one, only a request made before the render's first `await` sees the scope, and a later one goes out under the credentials `init()` set; pass `{ credentials }` to a `LangsysAppAPI` call you make there. Without `credentials` the scope sends under the credentials `init()` set, and the page's own requests always do. A process can call `init()` without credentials and give every scope its own: its `apiUrl` and `ssrTokenStrategy` still apply. The scope's write capability is its key's, as its catalog fetch reports it, so a scope given both a `catalog` and credentials has no answer for its key, and its `close()` resolves `not-write-enabled` and leaves the misses to the client. Both a project id and a key, or `createRequestScope` rejects with `LangsysConfigurationError`. They are never part of `seed()`.
 - **`setRequestScopeStorage`** is opt-in, and what it guarantees depends on the host's async model. Under zone.js, for one, promises don't carry it across concurrent renders. A binding can instead carry the scope through its own dependency injection and read `scope.t` directly.
 - **`scope.run(fn)`** makes the scope current while `fn` runs, for `t()` and for `currentlyLoadedLocale.get()` and `sTranslations.get()` alike, and returns what `fn` returns, a promise included. Without `setRequestScopeStorage`, only code that finishes synchronously inside `fn` sees the scope; `scope.t` always works.

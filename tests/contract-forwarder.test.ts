@@ -46,6 +46,7 @@ const seeds = seedFile('forwarder', 20, {
                 blocks: [{ category: 'Home', custom_id: 'b1', content: '<p>Welcome</p>', phrases: [{ phrase: 'Welcome', translations: { es_ES: 'Bienvenido' } }] }],
             },
             p2: { target_locales: ['fr-fr'], subscription_suspended: true, phrases: [{ phrase: 'Unpaid' }] },
+            p3: { target_locales: ['de-de'], phrases: [{ phrase: 'Spent', translations: { 'de-de': 'Verbraucht' } }] },
         },
         keys: {
             'k-write': { project: 'p1', type: 'write' },
@@ -53,6 +54,7 @@ const seeds = seedFile('forwarder', 20, {
             'k-grant': { project: 'p1', type: 'read', write_grant_secret: 'grant-secret-of-at-least-32-bytes' },
             'k-unpaid': { project: 'p2', type: 'read' },
             'k-orphan': { project: null, type: 'write' },
+            'k-spent': { project: 'p3', type: 'write', usage_exhausted: true },
         },
         count: 16,
     },
@@ -189,6 +191,7 @@ describe('a case confirms its seed landed before it acts, as the project’s own
         const reads = stub.owner.map((r) => `${r.path}${r.search.size ? `?${r.search}` : ''}`);
         const p1 = w.project('p1');
         const p2 = w.project('p2');
+        const p3 = w.project('p3');
         expect(reads.sort()).toEqual(
             [
                 `/api/api-keys?project_id=${p1}`,
@@ -202,11 +205,15 @@ describe('a case confirms its seed landed before it acts, as the project’s own
                 `/api/translations?project_id=${p1}&locale=es-es`,
                 // A suspended project's catalog is read once: it answers 402, and no route reads its content.
                 `/api/translations?project_id=${p2}&locale=en-us`,
+                // A project out of API units is read once, by its own read: it answers 402, and no route reads anything else.
+                `/api/projects/${p3}`,
             ].sort()
         );
+        const roles = new Map([p1, p2, p3].map((id, n) => [id, `p${n + 1}`]));
         for (const r of stub.owner) {
+            const project = r.search.get('project_id') ?? /^\/api\/projects\/([^/]+)$/.exec(r.path)?.[1] ?? p1;
             expect(r.headers['x-forwarded-for']).toBe(w.address);
-            expect(r.headers.authorization).toBe(`Bearer ${w.user(r.search.get('project_id') === p2 ? 'p2' : 'p1').token}`);
+            expect(r.headers.authorization).toBe(`Bearer ${w.user(roles.get(project)!).token}`);
             expect(r.headers['x-langsys-capabilities']).toBe('icu');
             expect(r.headers['x-authorization'], 'no key of the case’s is used').toBeUndefined();
         }
@@ -304,6 +311,11 @@ describe('a case confirms its seed landed before it acts, as the project’s own
     it('a project seeded suspended whose catalog answers is not its seed', async () => {
         holdChanged((doc) => (projectIn(doc, w.project('p2')).subscription_suspended = false));
         await expect(fx.use(w)).rejects.toThrow(`seed not landed: ${w.name} p2 is not suspended: its catalog answered 200`);
+    });
+
+    it('a project seeded out of API units whose own read answers is not its seed', async () => {
+        holdChanged((doc) => delete keyIn(doc, w.keyId('k-spent')).usage_exhausted);
+        await expect(fx.use(w)).rejects.toThrow(new RegExp(`^seed not landed: ${w.name} p3 is not out of API units: its project read answered 200$`));
     });
 
     it('the case’s faults are set once its seed is confirmed, so the check spends none of them', async () => {

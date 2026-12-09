@@ -180,8 +180,9 @@ export function warnUnmatchedParams(
  *
  * `options` routes the two notices to the caller instead of this module's logger,
  * for a host with a logger of its own — a server with a per-instance debug
- * setting, where this module's process-wide logger is the wrong switch. See
- * `InterpolateOptions`.
+ * setting, where this module's process-wide logger is the wrong switch. Its
+ * `plainNumbers` prints numbers as a legacy key's source framework prints them
+ * (MIG-4). See `InterpolateOptions`.
  */
 export function interpolate(
     template: string,
@@ -190,9 +191,11 @@ export function interpolate(
     options: InterpolateOptions = {},
 ): string {
     template = adoptPercentPlaceholders(template, params);
+    const plain = options.plainNumbers === true;
 
     if (isICU(template)) {
         const resolved = locale || 'en';
+        const message = (source: string | IcuNode[]) => new IntlMessageFormat(source as never, resolved, undefined, plain ? { formatters: PLAIN_FORMATTERS } : undefined);
         // A null value does NOT throw — `intl-messageformat` coerces it (null
         // becomes 0, so `{count, plural…}` renders "0 items"). That would make a
         // bug indistinguishable from valid data: a real empty cart and a failure
@@ -204,7 +207,8 @@ export function interpolate(
         let formatterError: unknown;
         if (!hasNullParam) {
             try {
-                return formatIcu(numbersFormatted(new IntlMessageFormat(template, resolved), params, resolved), params, resolved);
+                const parsed = message(template);
+                return formatIcu(plain ? parsed : numbersFormatted(parsed, params, resolved), params, resolved);
             } catch (error) {
                 formatterError = error;
             }
@@ -218,9 +222,9 @@ export function interpolate(
         try {
             ast = (new IntlMessageFormat(template, resolved) as unknown as { ast?: unknown }).ast;
         } catch {
-            return simpleInterpolate(template, params, locale);
+            return simpleInterpolate(template, params, locale, plain);
         }
-        if (!Array.isArray(ast)) return simpleInterpolate(template, params, locale);
+        if (!Array.isArray(ast)) return simpleInterpolate(template, params, locale, plain);
 
         // A missing argument throws. Recover the sentence rather than dumping
         // ICU source to the page — see `_recoverMissingArgs`.
@@ -232,7 +236,7 @@ export function interpolate(
         }
         if (defaulted.length || formatterError === undefined) {
             try {
-                return formatIcu(new IntlMessageFormat(withNumberArgs(recovered, params) as never, resolved), params, resolved);
+                return formatIcu(message(withNumberArgs(recovered, params)), params, resolved);
             } catch (error) {
                 formatterError = error;
             }
@@ -243,9 +247,9 @@ export function interpolate(
         // the formatter, and say so at every log level.
         if (options.onFormatterFailure) options.onFormatterFailure(formatterError, template, resolved);
         else noteFormatterFailure(template, resolved, formatterError);
-        return renderWithoutFormatter(ast as IcuNode[], params, resolved);
+        return renderWithoutFormatter(ast as IcuNode[], params, resolved, undefined, undefined, plain);
     }
-    return simpleInterpolate(template, params, locale);
+    return simpleInterpolate(template, params, locale, plain);
 }
 
 /**
@@ -289,7 +293,41 @@ export function defaultedArguments(template: string, params: Record<string, unkn
 export interface InterpolateOptions {
     onDefaulted?: (names: string[], template: string, locale: string) => void;
     onFormatterFailure?: (error: unknown, template: string, locale: string) => void;
+    /**
+     * Print number params as plain digits, as a legacy key's source framework prints
+     * them (MIG-4): `String(n)`, with no grouping and no locale decimal sign, so
+     * `© {year}` with 2026 is `© 2026` in every locale. It holds for a plain `{n}`, an
+     * unstyled `{n, number}` and a plural's `#`, which still selects its branch by the
+     * number. A styled number argument (`{n, number, percent}`, a skeleton) and a date
+     * format as they do without it. `t()` sets it for a legacy key hit.
+     */
+    plainNumbers?: boolean;
 }
+
+/**
+ * The formatters intl-messageformat takes for `plainNumbers`: a number with no style,
+ * which is what `#` and an unstyled `{n, number}` ask for, is written as `String(n)`;
+ * a styled one, a date and the plural rules are the platform's, as by default.
+ */
+const plainFormatterCache = new Map<string, unknown>();
+function cachedFormatter<T>(kind: string, args: unknown[], make: () => T): T {
+    const key = JSON.stringify([kind, args]);
+    let held = plainFormatterCache.get(key) as T | undefined;
+    if (held === undefined) {
+        held = make();
+        plainFormatterCache.set(key, held);
+    }
+    return held;
+}
+const PLAIN_NUMBER = { format: (value: number | bigint) => String(value) } as unknown as Intl.NumberFormat;
+const PLAIN_FORMATTERS = {
+    getNumberFormat: (locales?: string | string[], options?: Intl.NumberFormatOptions) =>
+        options === undefined ? PLAIN_NUMBER : cachedFormatter('number', [locales, options], () => new Intl.NumberFormat(locales, options)),
+    getDateTimeFormat: (locales?: string | string[], options?: Intl.DateTimeFormatOptions) =>
+        cachedFormatter('date', [locales, options], () => new Intl.DateTimeFormat(locales, options)),
+    getPluralRules: (locales?: string | string[], options?: Intl.PluralRulesOptions) =>
+        cachedFormatter('plural', [locales, options], () => new Intl.PluralRules(locales, options)),
+};
 
 /** ICU AST node types we care about (from `@formatjs/icu-messageformat-parser`). */
 const ICU_LITERAL = 0;
@@ -463,14 +501,16 @@ function noteFormatterFailure(template: string, locale: string, error: unknown):
  * Plural branch order is ICU's: an exact `=N` on the value first, then the
  * value's CLDR category in the render locale (after the offset), then `other`.
  * Numbers format as the formatter path formats them (`numbersFormatted`), a name the
- * message selects on included: it stays as written.
+ * message selects on included: it stays as written. With `plain`, every number is
+ * written as `String(n)`, as `plainNumbers` writes it.
  */
 function renderWithoutFormatter(
     nodes: IcuNode[],
     params: Record<string, unknown>,
     locale: string,
     pound?: number | string,
-    selected: Set<string> = selectNames(nodes)
+    selected: Set<string> = selectNames(nodes),
+    plain = false
 ): string {
     let out = '';
     for (const node of nodes) {
@@ -483,15 +523,15 @@ function renderWithoutFormatter(
                 out += node.value ?? '';
                 break;
             case ICU_POUND:
-                out += pound === undefined ? '#' : typeof pound === 'string' ? pound : formatScalar(pound, locale);
+                out += pound === undefined ? '#' : typeof pound === 'string' ? pound : formatScalar(pound, locale, plain);
                 break;
             case ICU_TAG:
-                out += `<${name}>${renderWithoutFormatter(node.children ?? [], params, locale, pound, selected)}</${name}>`;
+                out += `<${name}>${renderWithoutFormatter(node.children ?? [], params, locale, pound, selected, plain)}</${name}>`;
                 break;
             case ICU_SELECT: {
                 const options = node.options ?? {};
                 const branch = (supplied ? options[String(value)] : undefined) ?? options.other;
-                out += branch ? renderWithoutFormatter(branch.value, params, locale, pound, selected) : `{${name}}`;
+                out += branch ? renderWithoutFormatter(branch.value, params, locale, pound, selected, plain) : `{${name}}`;
                 break;
             }
             case ICU_PLURAL: {
@@ -500,7 +540,7 @@ function renderWithoutFormatter(
                 if (Number.isNaN(count)) {
                     const other = options.other;
                     // `#` has no count to render, so show the argument name instead.
-                    out += other ? renderWithoutFormatter(other.value, params, locale, `{${name}}`, selected) : `{${name}}`;
+                    out += other ? renderWithoutFormatter(other.value, params, locale, `{${name}}`, selected, plain) : `{${name}}`;
                     break;
                 }
                 const adjusted = count - (node.offset ?? 0);
@@ -513,14 +553,14 @@ function renderWithoutFormatter(
                     }
                 }
                 branch = branch ?? options.other;
-                out += branch ? renderWithoutFormatter(branch.value, params, locale, adjusted, selected) : `{${name}}`;
+                out += branch ? renderWithoutFormatter(branch.value, params, locale, adjusted, selected, plain) : `{${name}}`;
                 break;
             }
             default:
                 // Plain, number, date and time arguments.
                 if (!supplied) out += `{${name}}`;
                 else if (node.type === ICU_ARGUMENT && selected.has(name!) && isNumeric(value)) out += String(value);
-                else out += formatScalar(value, locale);
+                else out += formatScalar(value, locale, plain);
         }
     }
     return out;
@@ -605,8 +645,9 @@ function formatIcu(message: IntlMessageFormat, params: Record<string, unknown>, 
     return Array.isArray(out) ? out.map((part) => (typeof part === 'string' ? part : formatScalar(part, locale))).join('') : formatScalar(out, locale);
 }
 
-/** A supplied value as the simple path renders it: CLDR numbers and medium dates. */
-function formatScalar(value: unknown, locale: string): string {
+/** A supplied value as the simple path renders it: CLDR numbers, or plain digits with `plain`, and medium dates. */
+function formatScalar(value: unknown, locale: string, plain = false): string {
+    if (plain && isNumeric(value)) return String(value);
     try {
         if (value instanceof Date) return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(value);
         if (typeof value === 'number' || typeof value === 'bigint') return new Intl.NumberFormat(locale).format(value);
@@ -616,7 +657,7 @@ function formatScalar(value: unknown, locale: string): string {
     return value instanceof Date ? value.toISOString() : String(value);
 }
 
-function simpleInterpolate(template: string, params: Record<string, unknown>, locale?: string): string {
+function simpleInterpolate(template: string, params: Record<string, unknown>, locale?: string, plain = false): string {
     // The `[^{},]` character class excludes `{`, `}`, and `,` from placeholder
     // names so we don't accidentally consume ICU-shaped slots that somehow
     // routed through this path (e.g. malformed ICU after fall-through).
@@ -637,6 +678,7 @@ function simpleInterpolate(template: string, params: Record<string, unknown>, lo
             }
         }
         if (typeof value === 'number' || typeof value === 'bigint') {
+            if (plain) return String(value);
             try {
                 return new Intl.NumberFormat(locale || 'en').format(value);
             } catch {

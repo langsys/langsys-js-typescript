@@ -4,6 +4,7 @@ import type { HttpResponse, ResponseObject } from './types/api.js';
 import type { iLangsysConfig, WriteGrant } from './types/config.js';
 import { logger } from './logger.js';
 import { activeScope } from './scope-context.js';
+import { CATALOG_CAPABILITIES, isSendableEtag } from './catalog-etag.js';
 
 type Method = 'GET' | 'POST' | 'DELETE' | 'PATCH' | 'PUT';
 
@@ -20,6 +21,9 @@ export class LangsysConfigurationError extends Error {
         this.name = 'LangsysConfigurationError';
     }
 }
+
+/** The production API, which the client calls unless pointed elsewhere (`apiUrl` in `init()`). */
+export const DEFAULT_API_URL = 'https://api.langsys.dev/api';
 
 /**
  * What a request sends under (SRV-2): a project id and API key, with the write grant that
@@ -54,8 +58,36 @@ export interface SendOptions {
     credentials?: ApiCredentials;
 }
 
+export interface CatalogFetchOptions extends SendOptions {
+    /**
+     * The ETag that came with the catalog the caller holds whole, for this project, locale and
+     * request inputs (CACHE-3). It is sent as `If-None-Match`, byte for byte, and while it still
+     * names the current catalog the API answers `304 Not Modified`: the answer then carries
+     * `notModified: true` and no `data`. A value that is not visible ASCII of at most 1024
+     * characters is not sent.
+     */
+    etag?: string;
+}
+
+/** A catalog answer: the envelope, with what its headers say about revalidation (CACHE-3). */
+export interface CatalogResponse extends ResponseObject {
+    /**
+     * The ETag the catalog held now goes by: the answer's own, or on a `304` without one, the
+     * one sent. Absent when a full answer carried none, or one that cannot be sent back.
+     */
+    etag?: string;
+    /** The API answered `304 Not Modified`: the catalog named by the ETag sent is current. */
+    notModified?: boolean;
+}
+
+/** A flag sent as a header, `true` or `false`; anything else is no answer. */
+function headerFlag(value: string | null): boolean | undefined {
+    const flag = value?.trim().toLowerCase();
+    return flag === 'true' ? true : flag === 'false' ? false : undefined;
+}
+
 class LangsysAppAPIClass {
-    private apiurl = 'https://api.langsys.dev/api';
+    private apiurl = DEFAULT_API_URL;
     public config: iLangsysConfig;
 
     constructor() {
@@ -125,7 +157,7 @@ class LangsysAppAPIClass {
             // Declare ICU MessageFormat rendering so the server sends raw ICU
             // (plural/select) instead of flat-template downgrades. Pre-ICU
             // builds omit this header and keep receiving flat strings.
-            'X-Langsys-Capabilities': 'icu',
+            'X-Langsys-Capabilities': CATALOG_CAPABILITIES,
         };
 
         // Sent on every request, not just writes: the grant is what the server
@@ -147,10 +179,23 @@ class LangsysAppAPIClass {
         return await this.get('authorize-project/[projectid]', {}, { credentials: this.config });
     }
 
-    public async getTranslations(locale: string, opts: SendOptions = {}) {
-        const credentials = opts.credentials ?? this.currentCredentials();
+    /**
+     * The flat catalog for a locale. Given the ETag of the catalog held (`etag`), it asks
+     * whether that catalog is still current, and a `304` answers `notModified: true` with the
+     * write decision and discovery policy read from the answer's headers, since a 304 has no
+     * envelope (CACHE-3).
+     */
+    public async getTranslations(locale: string, opts: CatalogFetchOptions = {}): Promise<CatalogResponse> {
+        const { etag, ...sendOptions } = opts;
+        const credentials = sendOptions.credentials ?? this.currentCredentials();
         // The CLDR-compliant backend keys catalogs by canonical BCP 47 tags.
-        return await this.get('translations', { project_id: credentials.projectid, locale: canonicalizeLocale(locale) }, { ...opts, credentials });
+        return await this.send(
+            'GET',
+            'translations',
+            { project_id: credentials.projectid, locale: canonicalizeLocale(locale) },
+            { ...sendOptions, credentials },
+            { ifNoneMatch: isSendableEtag(etag) ? etag : undefined }
+        );
     }
 
     /**
@@ -186,28 +231,33 @@ class LangsysAppAPIClass {
         return await this.post('discovery/hint', { page_url: pageUrl }, opts);
     }
 
-    public async post(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}) {
+    public async post(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}): Promise<ResponseObject> {
         return await this.send('POST', path, data, opts);
     }
-    public async get(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}) {
+    public async get(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}): Promise<ResponseObject> {
         return await this.send('GET', path, data, opts);
     }
-    public async delete(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}) {
+    public async delete(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}): Promise<ResponseObject> {
         return await this.send('DELETE', path, data, opts);
     }
-    public async patch(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}) {
+    public async patch(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}): Promise<ResponseObject> {
         return await this.send('PATCH', path, data, opts);
     }
-    public async put(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}) {
+    public async put(path: string, data: Record<string, unknown> = {}, opts: SendOptions = {}): Promise<ResponseObject> {
         return await this.send('PUT', path, data, opts);
     }
 
+    /**
+     * `catalog` marks the flat catalog read: its answer's ETag is read, and with `ifNoneMatch`
+     * it is a conditional read, whose `304` is a success (CACHE-3).
+     */
     private async send(
         method: Method,
         path: string,
         data: Record<string, unknown> = {},
         opts: SendOptions = {},
-    ): Promise<ResponseObject> {
+        catalog?: { ifNoneMatch?: string },
+    ): Promise<CatalogResponse> {
         // Resolved before anything is awaited, so the request goes out under the scope that
         // made it however the renders around it interleave (SRV-2).
         const credentials = opts.credentials ?? this.currentCredentials();
@@ -245,21 +295,50 @@ class LangsysAppAPIClass {
                     ? '?' + new URLSearchParams(data as Record<string, string>).toString()
                     : '';
 
+            const headers = await this.buildHeaders(credentials);
+            // Set by the core itself, so a browser's HTTP cache steps aside for this request
+            // and hands the 304 through rather than answering it from its own copy.
+            if (catalog?.ifNoneMatch !== undefined) headers['If-None-Match'] = catalog.ifNoneMatch;
+
             const query = await fetch(`${this.apiurl}/${path}${querystring === '?' ? '' : querystring}`, {
-                headers: await this.buildHeaders(credentials),
+                headers,
                 method,
                 body: method === 'GET' ? undefined : JSON.stringify(data),
                 keepalive: opts.keepalive || undefined,
             });
 
+            // A 304 has no body and is not `ok`, so it is read before both. It keeps a catalog
+            // only when one was named; answering an unconditional read, it leaves nothing.
+            if (query.status === 304) {
+                const http: HttpResponse = { status: 304, statusText: query.statusText, url: query.url, data: JSON.stringify(data) };
+                if (catalog?.ifNoneMatch === undefined) {
+                    logger.warn('LangsysAppAPI: answered 304 Not Modified to a request that named no catalog', http);
+                    return { status: false, errors: ['HTTP 304: Not Modified, but no catalog was named'], http };
+                }
+                const answered = query.headers.get('ETag');
+                const notModified: CatalogResponse = {
+                    status: true,
+                    notModified: true,
+                    etag: isSendableEtag(answered) ? answered : catalog.ifNoneMatch,
+                    http,
+                };
+                // A 304 has no envelope: its flags are its headers. A missing write header is
+                // left absent, which the write decision reads as not write-enabled (GATE-8).
+                const write = headerFlag(query.headers.get('X-Langsys-Write-Enabled'));
+                if (write !== undefined) notModified.write_enabled = write;
+                const baseOnly = headerFlag(query.headers.get('X-Langsys-Discovery-Base-Locale-Only'));
+                if (baseOnly !== undefined) notModified.discovery_base_locale_only = baseOnly;
+                return notModified;
+            }
+
             // 204 is a real success shape here — `discovery/hint` always answers
             // 204 with a genuinely empty body and no content-type header at all,
             // so parse on status rather than sniffing for JSON. An unconditional
             // .json() would throw on it.
-            const responseData: ResponseObject =
+            const responseData: CatalogResponse =
                 query.status === 204 || query.headers.get('content-length') === '0'
                     ? { status: query.ok }
-                    : ((await query.json()) as ResponseObject);
+                    : ((await query.json()) as CatalogResponse);
             const http: HttpResponse = {
                 status: query.status,
                 statusText: query.statusText,
@@ -276,6 +355,15 @@ class LangsysAppAPIClass {
                     data: responseData,
                     http,
                 };
+            }
+
+            // The catalog's ETag, kept only when it can be sent back. A body member of that
+            // name is never one: the ETag is the header alone.
+            if (catalog) {
+                delete responseData.etag;
+                delete responseData.notModified;
+                const etag = query.headers.get('ETag');
+                if (isSendableEtag(etag)) responseData.etag = etag;
             }
 
             return responseData;

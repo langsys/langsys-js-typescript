@@ -254,14 +254,50 @@ describe('SRV-7: a catalog is fetched at most once, and shared read-only', () =>
         expect(LangsysApp.t('Hello', 'UI')).toBe('Hallo');
     });
 
-    it('a failed fetch renders source text, records nothing, and is not shared', async () => {
+    it('CACHE-2: a failed fetch opens a window in which scopes render without fetching, from source text with nothing held and from the held catalog once one is, recording nothing; after it the next scope fetches again', async () => {
+        const real = globalThis.fetch;
+        const sent: Array<Record<string, string>> = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname.endsWith('/translations') && url.searchParams.get('locale') === 'de') sent.push({ ...(init?.headers as Record<string, string>) });
+            return real(input, init);
+        });
+        const clock = vi.spyOn(Date, 'now');
+        const start = Date.now();
+        const at = (ms: number) => clock.mockReturnValue(start + ms);
+        at(0);
+
         await fx.update(w, { faults: [{ method: 'GET', path: '/translations', times: 1, status: 500 }] });
         const down = await createRequestScope({ locale: 'de' });
         expect(down.t('Hello', 'UI' as never)).toBe('Hello');
         down.t('Only while down', 'UI' as never);
         expect(down.misses()).toEqual([]);
-        const next = await createRequestScope({ locale: 'de' });
-        expect(next.t('Hello', 'UI' as never)).toBe('Hallo');
+        at(2_999);
+        const inside = await createRequestScope({ locale: 'de' });
+        expect(inside.t('Hello', 'UI' as never), 'source text inside the window, although the API would now answer').toBe('Hello');
+        expect(sent).toHaveLength(1);
+        at(3_000);
+        const back = await createRequestScope({ locale: 'de' });
+        expect(back.t('Hello', 'UI' as never)).toBe('Hallo');
+        back.t('Only once back', 'UI' as never);
+        expect(back.misses()).toEqual([{ category: 'UI', phrase: 'Only once back' }]);
+
+        // Past the minute the catalog held is revalidated, and this time that fails.
+        await fx.update(w, { faults: [{ method: 'GET', path: '/translations', times: 1, status: 500 }] });
+        at(3_000 + 61_000);
+        const held = await createRequestScope({ locale: 'de' });
+        expect(held.t('Hello', 'UI' as never), 'the held catalog keeps serving').toBe('Hallo');
+        held.t('Missed while down', 'UI' as never);
+        expect(held.misses()).toEqual([]);
+        at(3_000 + 61_000 + 2_999);
+        await createRequestScope({ locale: 'de' });
+        expect(sent).toHaveLength(3);
+        at(3_000 + 61_000 + 3_000);
+        const again = await createRequestScope({ locale: 'de' });
+        expect(again.t('Hello', 'UI' as never)).toBe('Hallo');
+        expect(sent).toHaveLength(4);
+        expect(sent[3]!['If-None-Match'], 'named by the ETag held').toBe(sent[2]!['If-None-Match']);
+        expect(sent[3]!['If-None-Match']).toBeTruthy();
     });
 });
 
