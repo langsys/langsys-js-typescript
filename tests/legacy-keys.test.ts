@@ -258,7 +258,10 @@ describe('the mode in t()', () => {
         ];
         const grouped = (n: number, locale: string) => new Intl.NumberFormat(locale).format(n);
 
-        it.each(['en', 'fr', 'es'])('in %s: the key renders 2026 and a count of 1234 plain; the same text as a literal renders grouped', (locale) => {
+        it.each(['en', 'fr', 'de'])('in %s: the key renders 2026 and a count of 1234 plain; the same text as a literal renders grouped', (locale) => {
+            // Each locale groups both numbers, so plain and grouped differ here.
+            expect([grouped(2026, locale), grouped(1234, locale)]).not.toContain('2026');
+            expect(grouped(1234, locale)).not.toBe('1234');
             currentlyLoadedLocale.set(locale);
             tr.setLegacyKeys(NUMBERS);
             expect(t('footer.copy', { year: 2026 })).toBe('© 2026 Northwind');

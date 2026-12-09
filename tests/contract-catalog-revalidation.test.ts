@@ -244,7 +244,7 @@ describe('CACHE-3 on a server: a scope past the shared minute names the catalog 
         expect(requests.map((r) => r.status)).toEqual([200, 304, 200]);
     });
 
-    it('control: a scope past the minute that holds no catalog with an ETag names none', async () => {
+    it('control: a scope that holds no catalog names none', async () => {
         const sdk = await freshSdk();
         sdk.LangsysAppAPI.setBaseUrl(fx.baseUrl);
         const credentials = { projectid: w.project(), key: w.key('k-write') };

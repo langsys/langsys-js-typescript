@@ -17,7 +17,7 @@ Usage:
   --format <format>          i18next, vue-i18n or plain (the default), for every file.
   --namespaces               Each file is an i18next namespace named after the file: common.json answers common.* keys.
   --project <id>             The project id. Default: LANGSYS_PROJECT_ID.
-  --key <key>                An API key that can write. Default: LANGSYS_API_KEY, which keeps it out of the shell's history.
+  --key <key>                An API key that can write. Default: LANGSYS_API_KEY, so the key can come from a CI secret or an env file rather than the command line.
   --api-url <url>            The API's address. Default: LANGSYS_API_URL, else the production API.
   --dry-run                  List what would be sent, with no key and no request.
   --json                     Print the plan or the result as JSON.
@@ -108,6 +108,11 @@ function parse(argv: string[]): Parsed {
             if (next === undefined || next.startsWith('--')) throw new UsageError(`${flag} needs a value.`);
             return next;
         };
+        // A switch takes no value: `--namespaces=false` would otherwise turn namespaces on.
+        const on = () => {
+            if (inline !== undefined) throw new UsageError(`${flag} takes no value.`);
+            return true;
+        };
         switch (flag) {
             case '--source':
                 parsed.source.push(value());
@@ -132,17 +137,17 @@ function parse(argv: string[]): Parsed {
                 parsed.apiUrl = value();
                 break;
             case '--namespaces':
-                parsed.namespaces = true;
+                parsed.namespaces = on();
                 break;
             case '--dry-run':
-                parsed.dryRun = true;
+                parsed.dryRun = on();
                 break;
             case '--json':
-                parsed.json = true;
+                parsed.json = on();
                 break;
             case '-h':
             case '--help':
-                parsed.help = true;
+                parsed.help = on();
                 break;
             default:
                 throw new UsageError(`Unknown argument: ${arg}`);
@@ -178,9 +183,15 @@ function describeSkips(skipped: LegacyImportPlan['skipped']): string {
     return `Not translations, left for machine translation:\n${lines.join('\n')}\n`;
 }
 
+function describeUnconverted(unconverted: LegacyImportPlan['unconverted']): string {
+    if (!unconverted.length) return '';
+    const lines = unconverted.map((u) => `  ${u.file}  ${u.key}: ${u.issue}`);
+    return `Registered as written, not converted (rewrite these as Langsys source text):\n${lines.join('\n')}\n`;
+}
+
 function describePlan(plan: LegacyImportPlan): string {
     const translations = plan.phrases.reduce((sum, p) => sum + Object.keys(p.translations).length, 0);
-    return `Would register ${plan.phrases.length} phrase(s) with ${translations} translation(s).\n` + describeSkips(plan.skipped);
+    return `Would register ${plan.phrases.length} phrase(s) with ${translations} translation(s).\n` + describeUnconverted(plan.unconverted) + describeSkips(plan.skipped);
 }
 
 function describeResult(result: LegacyImportResult): string {
@@ -191,7 +202,7 @@ function describeResult(result: LegacyImportResult): string {
         `Registered ${result.phrases} phrase(s) with ${result.translations} translation(s): ` +
         `${result.humanTranslationsSaved} stored as human translations, ${result.humanTranslationsSkipped} past the human-translation word limit and left for machine translation.\n`;
     if (result.reason === 'send_failed') {
-        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeSkips(result.skipped);
+        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
     }
-    return stored + describeSkips(result.skipped);
+    return stored + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
 }

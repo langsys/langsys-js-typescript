@@ -49,14 +49,18 @@ A server or a framework bridge that reads its own files converts through the sam
 Before the other languages' files are deleted, import them **once**, so their translations show in the Translation Manager as human translations instead of being machine-translated again. It runs in Node (a build step, a shell): it needs a key that can write, which never goes in a browser bundle.
 
 ```sh
-LANGSYS_PROJECT_ID=… LANGSYS_API_KEY=… npx langsys-import \
+# LANGSYS_PROJECT_ID and LANGSYS_API_KEY from the environment (a CI secret, an env file), never typed on the line.
+npx -p langsys-js-typescript langsys-import \
     --source locales/en.json --target es-es=locales/es.json --format vue-i18n
 ```
 
+Run it as `npx -p langsys-js-typescript langsys-import`: a bare `npx langsys-import` in a folder without the package installed would fetch whatever registry package has that name and hand it the key.
+
 - Each source key registers as **the phrase `t()` registers for that key**, with the same key's target value, converted the same way, as its translation. So once the files are gone, `t('checkout.submit')` finds the translation the import stored.
+- A source value the conversion cannot express registers as written, as `t()` registers it, and the command lists it with its file: rewrite it as Langsys source text.
 - A target value that is missing, empty or not converted is **not a translation**: the phrase registers alone, that locale is left for machine translation, and the command lists it.
 - Past the organization's human-translation word limit, the rest are left for machine translation, and counted.
-- A locale the project does not target, **its base locale included**, stops the import before anything is sent.
+- A locale the project does not target, **its base locale included**, stops the import before any phrase is sent.
 - `--dry-run` shows what would be sent, with no key; `--namespaces` reads each file as an i18next namespace named after it.
 
 The function behind it is `importLegacyTranslations({ projectid, key, source, targets })` from `langsys-js-typescript/import`, with `planLegacyImport(source, targets)` for the dry run. A key that may not write answers `reason: 'not_write_enabled'` and sends nothing.

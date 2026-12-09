@@ -205,6 +205,7 @@ describe('MIG-9: what the import refuses', () => {
 
         expect(result).toMatchObject({ success: false, reason: 'send_failed', phrases: 0, translations: 0 });
         expect(result.errors[0]).toMatch(/^HTTP 500/);
+        expect(result.errors, 'the API’s own reason, from its answer').toContain('Internal server error.');
         expect(await served(w, 'es-es')).toEqual({});
     });
 });

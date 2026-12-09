@@ -1474,11 +1474,15 @@ export class Translations {
         if (response.notModified) {
             // The catalog held is current: keep it, as if the same body had arrived (CACHE-3).
             // Published again only when the 304 names it by another ETag, which is then the one
-            // saved beside it; the same object emits nothing, so nothing re-renders.
+            // saved beside it; the same object emits nothing, so nothing re-renders. After an
+            // outage it is published as a new object, as a full answer would be: what rendered
+            // while the catalog could not be fetched recorded no misses, and renders again now.
             this.debug.log('GET TRANSLATIONS ' + locale + ': not modified, keeping the catalog held');
+            const afterOutage = catalogUnavailable.get();
             catalogUnavailable.set(false);
             this.catalogFromSnapshot = false;
-            if (response.etag !== etag) publishFetchedCatalog(pageCatalog(), scope, response.etag);
+            if (afterOutage) publishFetchedCatalog({ ...pageCatalog() }, scope, response.etag);
+            else if (response.etag !== etag) publishFetchedCatalog(pageCatalog(), scope, response.etag);
             setTimeout(() => setLoadedLocale(locale), 100);
             this.lastLoaded[locale] = new Date().getTime() / 1000;
             this.readyResolve();

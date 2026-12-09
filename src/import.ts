@@ -47,11 +47,22 @@ export interface LegacyImportPhrase {
     translations: Record<string, string>;
 }
 
+/** A source value the conversion cannot express, registered as written, as `t()` registers it (MIG-4). */
+export interface LegacyImportUnconverted {
+    key: string;
+    /** The source file that holds it. */
+    file: string;
+    /** What the conversion could not express. */
+    issue: string;
+}
+
 export interface LegacyImportPlan {
     /** One per phrase: keys whose values convert to the same phrase in the same category are sent once. */
     phrases: LegacyImportPhrase[];
     /** A key's value in a target locale that is not a translation: missing, empty, or not converted. */
     skipped: LegacyImportSkip[];
+    /** Source values registered as written because the conversion cannot express them, each with its file. */
+    unconverted: LegacyImportUnconverted[];
 }
 
 export interface LegacyImportResult {
@@ -70,9 +81,11 @@ export interface LegacyImportResult {
     humanTranslationsSkipped: number;
     /** What was not a translation, by key and locale. Those locales are left for machine translation. */
     skipped: LegacyImportSkip[];
+    /** Source values registered as written because the conversion cannot express them. */
+    unconverted: LegacyImportUnconverted[];
 }
 
-/** A configuration the import refuses before anything is sent. */
+/** A configuration the import refuses before any phrase is sent. */
 export class LegacyImportError extends Error {
     constructor(message: string) {
         super(message);
@@ -85,14 +98,23 @@ export class LegacyImportError extends Error {
  * source files as the phrase `t()` registers for it, with the same key's value in each
  * target locale converted the same way. A target value that is missing, empty or not
  * converted is not a translation; it is listed in `skipped` and the phrase registers
- * without it. Throws `LegacyFormatError` for a file this core does not read (MIG-7).
+ * without it. A source value the conversion cannot express registers as written and is
+ * listed in `unconverted`. A locale named in two spellings (`es_ES`, `es-es`) is one
+ * locale, its files read in the order given. Throws `LegacyFormatError` for a file this
+ * core does not read (MIG-7).
  */
 export function planLegacyImport(source: LegacyKeyFile[], targets: Record<string, LegacyKeyFile[]>): LegacyImportPlan {
     const keys = createLegacyKeys(source);
-    const readers: Array<[string, LegacyKeys]> = Object.entries(targets).map(([locale, files]) => [canonicalLocale(locale), createLegacyKeys(files)]);
+    const byLocale = new Map<string, LegacyKeyFile[]>();
+    for (const [locale, files] of Object.entries(targets)) {
+        const canonical = canonicalLocale(locale);
+        byLocale.set(canonical, [...(byLocale.get(canonical) ?? []), ...files]);
+    }
+    const readers: Array<[string, LegacyKeys]> = [...byLocale].map(([locale, files]) => [locale, createLegacyKeys(files)]);
 
     const phrases = new Map<string, LegacyImportPhrase>();
     const skipped: LegacyImportSkip[] = [];
+    const unconverted: LegacyImportUnconverted[] = [];
     for (const key of keys.keys()) {
         const hit = keys.resolve(key);
         if (!hit) continue;
@@ -100,6 +122,7 @@ export function planLegacyImport(source: LegacyKeyFile[], targets: Record<string
         // that is blank once collapsed registers nothing.
         const phrase = stripC0Controls(hit.phrase);
         if (normalizeTokenText(phrase) === '') continue;
+        if (!hit.recognised) unconverted.push({ key, file: hit.file, issue: hit.issue ?? 'not converted' });
         const category = hit.category || null;
         const id = JSON.stringify([category, phrase]);
         let entry = phrases.get(id);
@@ -121,7 +144,7 @@ export function planLegacyImport(source: LegacyKeyFile[], targets: Record<string
             if (!(locale in entry.translations)) entry.translations[locale] = stripC0Controls(translated!.phrase);
         }
     }
-    return { phrases: [...phrases.values()], skipped };
+    return { phrases: [...phrases.values()], skipped, unconverted };
 }
 
 /**
@@ -130,15 +153,16 @@ export function planLegacyImport(source: LegacyKeyFile[], targets: Record<string
  * stores them as human translations, and past the organization's human-translation word
  * limit leaves the rest for machine translation; the result counts both.
  *
- * Refused before anything is sent, by throwing `LegacyImportError`: a locale the project
- * does not target, its base locale included; source files that hold no key; a key or
- * project the API does not accept. A session that may not write sends nothing and answers
+ * Refused by throwing `LegacyImportError`, with no phrase sent: a locale the project does
+ * not target, its base locale included, which takes reading the project; source files
+ * that hold no key; a key or project the API does not accept. A session that may not
+ * write sends nothing but that read and answers
  * `reason: 'not_write_enabled'`. A refused batch stops the import and answers
  * `reason: 'send_failed'` with what the earlier batches stored; it never throws.
  */
 export async function importLegacyTranslations(options: LegacyImportOptions): Promise<LegacyImportResult> {
-    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-        throw new LegacyImportError('importLegacyTranslations() runs in Node: it needs a key that can write, which never belongs in a browser.');
+    if ((typeof window !== 'undefined' && typeof document !== 'undefined') || typeof (globalThis as { importScripts?: unknown }).importScripts === 'function') {
+        throw new LegacyImportError('importLegacyTranslations() runs in Node: it needs a key that can write, which never belongs in a browser or one of its workers.');
     }
     const { projectid, key } = options;
     if (!projectid || !key) throw new LegacyImportError('importLegacyTranslations() needs a project id and an API key.');
@@ -182,13 +206,16 @@ export async function importLegacyTranslations(options: LegacyImportOptions): Pr
         humanTranslationsSaved: 0,
         humanTranslationsSkipped: 0,
         skipped: plan.skipped,
+        unconverted: plan.unconverted,
     };
     if (project.write_enabled !== true) {
         result.reason = 'not_write_enabled';
         return result;
     }
 
-    const limit = Math.max(1, Math.floor(project.langsys_settings?.translatable_items?.batch_limit ?? 200));
+    // The API's cap on one request, honoured as init() honours it; anything but a positive whole number is not one.
+    const reported = project.langsys_settings?.translatable_items?.batch_limit;
+    const limit = typeof reported === 'number' && Number.isInteger(reported) && reported > 0 ? reported : 200;
     for (let start = 0; start < plan.phrases.length; start += limit) {
         const batch = plan.phrases.slice(start, start + limit);
         const items = batch.map(({ phrase, category, translations }) => ({

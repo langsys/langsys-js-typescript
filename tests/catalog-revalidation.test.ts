@@ -109,7 +109,7 @@ describe('CACHE-3 at the transport seam: what the catalog request sends', () => 
         }
     });
 
-    it('asks for the catalog by project and locale alone, with nothing that defeats a cache (WIRE-5): an answer is never older than the last write', async () => {
+    it('asks for the catalog by project and locale alone, with nothing that defeats a cache: an answer, a 304 included, is never older than the last write', async () => {
         installStorage();
         const load = await freshLoad();
         configure(load);
@@ -385,6 +385,29 @@ describe('CACHE-3 in the page: a 304 keeps the catalog held', () => {
         tr.destroy();
     });
 
+    it('after an outage a 304 publishes the catalog held again, as the same body would: consumers get a new t(), and what rendered during it renders again', async () => {
+        const { load, fetches, tr } = await page({ [CATALOG_KEY]: JSON.stringify(catalog('Hola')), [ETAG_KEY]: record('"v1"') });
+        load.stores.scopeCatalogCache(SCOPE);
+        fetches.mockResolvedValueOnce({ status: false, errors: ['HTTP 500: Internal Server Error'] } as never);
+        fetches.mockResolvedValueOnce({ status: true, notModified: true, etag: '"v1"', write_enabled: true } as never);
+        await tr.change('es-es');
+        expect(load.stores.catalogUnavailable.get(), 'the outage').toBe(true);
+        const held = load.stores.sTranslations.get();
+        const tBefore = tr.t;
+        const emitted: unknown[] = [];
+        load.stores.sTranslations.subscribe((v) => emitted.push(v));
+
+        expect(await tr.change('es-es', true), 'the refresh answered 304').toBe(true);
+        const after = load.stores.sTranslations.get();
+        expect(load.stores.catalogUnavailable.get()).toBe(false);
+        expect(emitted, 'published again').toHaveLength(2);
+        expect(after).not.toBe(held);
+        expect(after).toEqual(held);
+        expect(tr.t, 'a new t() for consumers to render with').not.toBe(tBefore);
+        expect(load.stores.heldCatalogEtag(SCOPE), 'still named by its ETag').toBe('"v1"');
+        tr.destroy();
+    });
+
     it('a 304 that names the catalog by another ETag saves that one beside it', async () => {
         const { load, fetches, tr } = await page({ [CATALOG_KEY]: JSON.stringify(catalog('Hola')), [ETAG_KEY]: record('W/"v1"') });
         fetches.mockResolvedValue({ status: true, notModified: true, etag: '"v1"', write_enabled: true } as never);
@@ -392,5 +415,118 @@ describe('CACHE-3 in the page: a 304 keeps the catalog held', () => {
         expect(load.stores.heldCatalogEtag(SCOPE)).toBe('"v1"');
         expect(JSON.parse(window.localStorage.getItem(ETAG_KEY)!).etag).toBe('"v1"');
         tr.destroy();
+    });
+});
+
+describe('CACHE-3 with CACHE-2 on a server, at the transport seam: what a scope past the minute names, keeps and decides', () => {
+    const credentials = { projectid: 'proj-a', key: 'secret' };
+    type Answer = { status: number; headers?: Record<string, string>; body?: unknown };
+    const full = (text: string, etag?: string, write = true): Answer => ({
+        status: 200,
+        headers: { ...(etag ? { ETag: etag } : {}), 'X-Langsys-Write-Enabled': String(write) },
+        body: { status: true, write_enabled: write, data: catalog(text) },
+    });
+    const notModified = (etag: string, write = true): Answer => ({ status: 304, headers: { ETag: etag, 'X-Langsys-Write-Enabled': String(write) } });
+    const failed: Answer = { status: 500, body: { status: false, error: { message: 'Internal server error.' } } };
+    const registered: Answer = { status: 200, body: { status: true } };
+
+    /** A process: fresh modules, the server strategy, and `fetch` answering in turn; `at(ms)` sets the clock. */
+    async function server(answers: Answer[]) {
+        vi.resetModules();
+        const api = await import('../src/api.js');
+        const stores = await import('../src/stores.js');
+        const scopes = await import('../src/request-scope.js');
+        api.LangsysAppAPI.setBaseUrl('http://test/api');
+        stores.config.ssrTokenStrategy = 'server';
+        const queue = [...answers];
+        const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => {
+            const answer = queue.shift();
+            if (!answer) throw new Error('no answer left for this request');
+            return {
+                ok: answer.status >= 200 && answer.status < 300,
+                status: answer.status,
+                statusText: answer.status === 304 ? 'Not Modified' : 'OK',
+                url: 'http://test/api/translations',
+                headers: new Headers(answer.headers ?? {}),
+                json: async () => answer.body,
+            };
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const clock = vi.spyOn(Date, 'now');
+        const at = (ms: number) => clock.mockReturnValue(1_000_000 + ms);
+        at(0);
+        const catalogRequests = () => fetchMock.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/translations'));
+        const named = (i: number) => (catalogRequests()[i]![1].headers as Record<string, string>)['If-None-Match'];
+        const open = () => scopes.createRequestScope({ locale: 'es-es', credentials });
+        return { fetchMock, at, open, catalogRequests, named };
+    }
+
+    it.each([false, true])('a 304 decides a scope’s writing from its own header (write %s), never from the answer before it', async (write) => {
+        const { fetchMock, at, open } = await server([full('Hola', '"v1"', !write), notModified('"v1"', write), registered]);
+        await open();
+        at(61_000);
+        const second = await open();
+        second.t('Only on the server', 'UI' as never);
+        const result = await second.close();
+        const posts = fetchMock.mock.calls.filter(([, init]) => init.method === 'POST');
+        if (write) {
+            expect(result).toEqual({ status: true });
+            expect(posts).toHaveLength(1);
+        } else {
+            expect(result).toMatchObject({ skipped: true, reason: 'not-write-enabled' });
+            expect(posts).toHaveLength(0);
+        }
+    });
+
+    it('an answer without an ETag drops the one held: the next scope past the minute names none', async () => {
+        const { at, open, named } = await server([full('Hola', '"v1"'), full('Hola'), full('Hola')]);
+        await open();
+        at(61_000);
+        await open();
+        at(122_000);
+        await open();
+        expect([named(0), named(1), named(2)]).toEqual([undefined, '"v1"', undefined]);
+    });
+
+    it('a failed revalidation keeps the held catalog serving, recording nothing; inside the window no scope fetches, and after it the next names the held ETag', async () => {
+        const { at, open, catalogRequests, named } = await server([full('Hola', '"v1"'), failed, notModified('"v1"')]);
+        await open();
+        at(61_000);
+        const down = await open();
+        expect(down.t('Hello', 'UI' as never), 'the held catalog serves').toBe('Hola');
+        down.t('Missed while down', 'UI' as never);
+        expect(down.misses(), 'recording nothing').toEqual([]);
+
+        at(61_000 + 2_999);
+        const inside = await open();
+        expect(inside.t('Hello', 'UI' as never)).toBe('Hola');
+        expect(catalogRequests(), 'inside the window nothing is fetched').toHaveLength(2);
+
+        at(61_000 + 3_000);
+        const back = await open();
+        expect(named(2), 'after it, named by the ETag held').toBe('"v1"');
+        expect(back.t('Hello', 'UI' as never)).toBe('Hola');
+        back.t('Missed once back', 'UI' as never);
+        expect(back.misses()).toEqual([{ category: 'UI', phrase: 'Missed once back' }]);
+    });
+
+    it('with nothing held a failure leaves scopes on source text for the window, which doubles on a failure in a row and starts again after a success', async () => {
+        const { at, open, catalogRequests } = await server([failed, failed, full('Hola', '"v1"'), failed, full('Hola', '"v1"')]);
+        expect((await open()).t('Hello', 'UI' as never)).toBe('Hello');
+        at(2_999);
+        await open();
+        expect(catalogRequests(), 'inside the first window, 3s').toHaveLength(1);
+        at(3_000);
+        await open();
+        at(3_000 + 5_999);
+        await open();
+        expect(catalogRequests(), 'the second failure in a row opens 6s').toHaveLength(2);
+        at(9_000);
+        expect((await open()).t('Hello', 'UI' as never)).toBe('Hola');
+        at(9_000 + 61_000);
+        await open();
+        at(9_000 + 61_000 + 3_000);
+        expect((await open()).t('Hello', 'UI' as never), 'after the success the window is 3s again').toBe('Hola');
+        expect(catalogRequests()).toHaveLength(5);
     });
 });

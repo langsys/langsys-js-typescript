@@ -113,6 +113,21 @@ describe('MIG-9: what an import sends', () => {
         expect(plan.phrases).toEqual([{ key: 'common.save', phrase: 'Save', category: 'common', translations: {} }]);
     });
 
+    it('a source value the conversion cannot express registers as written, as t() registers it, and is listed with its file (MIG-4)', () => {
+        const plan = planLegacyImport([{ name: 'locales/en.json', data: { total: 'Total: %(amount).2f', ok: 'OK' } }], {});
+        expect(plan.phrases.map((p) => p.phrase)).toEqual(['Total: %(amount).2f', 'OK']);
+        expect(plan.unconverted).toEqual([{ key: 'total', file: 'locales/en.json', issue: expect.stringContaining('%(amount).2f') }]);
+    });
+
+    it('a locale named two ways is one locale: its files are read in the order given, and a key either holds is a translation', () => {
+        const plan = planLegacyImport([{ name: 'en.json', data: { ok: 'OK', cancel: 'Cancel' } }], {
+            es_ES: [{ name: 'a.json', data: { ok: 'Vale' } }],
+            'es-es': [{ name: 'b.json', data: { ok: 'De acuerdo', cancel: 'Cancelar' } }],
+        });
+        expect(plan.phrases.map((p) => p.translations)).toEqual([{ 'es-es': 'Vale' }, { 'es-es': 'Cancelar' }]);
+        expect(plan.skipped).toEqual([]);
+    });
+
     it('a file in a format this core does not read is refused, source or target', () => {
         expect(() => planLegacyImport([{ name: 'lang/en/messages.php', data: {} }], {})).toThrow(LegacyFormatError);
         expect(() => planLegacyImport(SOURCE, { 'es-es': [{ name: 'es.po', data: {} }] })).toThrow(LegacyFormatError);
@@ -147,6 +162,54 @@ describe('MIG-9: what an import refuses before any request', () => {
         vi.stubGlobal('document', {});
         await expect(importLegacyTranslations({ projectid: 'p', key: 'k', source: SOURCE, targets: {} })).rejects.toThrow(/runs in Node/);
         expect(fetches).not.toHaveBeenCalled();
+    });
+});
+
+describe('MIG-9: in a browser’s worker the import refuses, as in its page', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('a worker has no window or document, and still refuses before any request', async () => {
+        const fetches = vi.fn();
+        vi.stubGlobal('fetch', fetches);
+        vi.stubGlobal('importScripts', () => {});
+        await expect(importLegacyTranslations({ projectid: 'p', key: 'k', source: SOURCE, targets: {} })).rejects.toThrow(/runs in Node/);
+        expect(fetches).not.toHaveBeenCalled();
+    });
+});
+
+describe('MIG-9: the batch limit is the API’s to say, read as init() reads it', () => {
+    const phrases = 3;
+    async function batchesFor(batchLimit: unknown): Promise<number[]> {
+        const sizes: number[] = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string, init: RequestInit) => {
+                const body = (data: unknown) => ({ ok: true, status: 200, statusText: 'OK', url, headers: new Headers(), json: async () => ({ status: true, data }) });
+                if (init.method === 'POST') {
+                    const items = (JSON.parse(String(init.body)) as { translatable_items: unknown[] }).translatable_items;
+                    sizes.push(items.length);
+                    return body({ human_translations_saved: 0, human_translations_skipped: 0 });
+                }
+                return body({ base_locale: 'en', target_locales: ['es-es'], write_enabled: true, langsys_settings: { translatable_items: { batch_limit: batchLimit } } });
+            })
+        );
+        const source: LegacyKeyFile[] = [{ name: 'en.json', data: Object.fromEntries(Array.from({ length: phrases }, (_, i) => [`k${i}`, `Item ${i}`])) }];
+        const result = await importLegacyTranslations({ projectid: 'p', key: 'k', source, targets: { 'es-es': [] }, apiUrl: 'http://test/api' });
+        expect(result).toMatchObject({ success: true, phrases });
+        return sizes;
+    }
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('control: a limit the API gives splits the batches', async () => {
+        expect(await batchesFor(2)).toEqual([2, 1]);
+    });
+
+    it.each([['a string', '2'], ['zero', 0], ['a fraction', 1.5], ['a negative', -2], ['none', undefined]])('%s is no limit: the default of 200 holds', async (_, limit) => {
+        expect(await batchesFor(limit)).toEqual([phrases]);
     });
 });
 
@@ -198,8 +261,21 @@ describe('MIG-9: the langsys-import command', () => {
                 { key: 'common.greet', phrase: 'Hello {name}', category: 'common', translations: {} },
             ],
             skipped: [{ key: 'common.greet', locale: 'es-es', reason: 'missing' }],
+            unconverted: [],
         });
         expect(fetches).not.toHaveBeenCalled();
+    });
+
+    it.each(['--namespaces=false', '--dry-run=false', '--json=1', '--help=yes'])('a switch given a value, %s, is a usage error', async (flag) => {
+        expect(await run(['--source', 'locales/en/common.json', '--target', 'es-es=locales/es/common.json', flag])).toBe(2);
+        expect(err).toMatch(/takes no value/);
+        expect(fetches).not.toHaveBeenCalled();
+    });
+
+    it('a dry run lists the source values registered as written, with their files', async () => {
+        FILES['locales/en/total.json'] = JSON.stringify({ total: 'Total: %(amount).2f' });
+        expect(await run(['--source', 'locales/en/total.json', '--target', 'es-es=locales/es/common.json', '--dry-run'])).toBe(0);
+        expect(out).toMatch(/^Would register 1 phrase\(s\) with 0 translation\(s\)\.\nRegistered as written, not converted \(rewrite these as Langsys source text\):\n {2}locales\/en\/total\.json {2}total: /);
     });
 
     it('--format applies to every file', async () => {
