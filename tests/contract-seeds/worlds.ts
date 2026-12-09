@@ -101,11 +101,20 @@ export interface World {
 /**
  * An instance's seeded projects, each with its seed, and its seeded keys as the key listing
  * returns them: the type, the allow-list with its addresses named, and whether a write-grant
- * secret is set.
+ * secret is set. Each key also says whether its project's organization is seeded with no API
+ * units left, which the listing cannot show, since the API refuses that organization's owner too.
  */
 export interface Declared {
     projects: Array<{ role: string; id: string; seed: ProjectSeed }>;
-    keys: Array<{ role: string; id: string; project: string | null; type: KeySeed['type']; ip_allowlist: string[] | null; write_grant_secret: boolean }>;
+    keys: Array<{
+        role: string;
+        id: string;
+        project: string | null;
+        type: KeySeed['type'];
+        ip_allowlist: string[] | null;
+        write_grant_secret: boolean;
+        usage_exhausted: boolean;
+    }>;
 }
 
 export interface SeedFile<N extends string> {
@@ -180,6 +189,7 @@ export function seedFile<N extends string>(slug: string, index: number, worlds: 
                     type: key.type,
                     ip_allowlist: allowlist?.length ? allowlist : null,
                     write_grant_secret: (key.write_grant_secret ?? null) !== null,
+                    usage_exhausted: key.usage_exhausted ?? false,
                 });
                 keys.push({ id, key: value, ...rest, project: key.project === null ? null : ids.get(key.project), ...(allowlist ? { ip_allowlist: allowlist } : {}) });
             }

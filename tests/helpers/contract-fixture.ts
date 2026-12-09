@@ -256,13 +256,22 @@ export async function startContractFixture(env: Record<string, string> = {}): Pr
      * declares, and at each target locale where it seeds phrases or blocks; and, as each item's
      * own, a block's markup and a phrase's translation seeded at the base locale. A suspended
      * project answers every catalog read 402 `subscription_suspended`, its owner's too, which is
-     * its seed landing, and no route reads its content.
+     * its seed landing, and no route reads its content. A project whose key is seeded
+     * `usage_exhausted` belongs to an organization with no API units left, and the API charges its
+     * owner's reads to that organization as well: its own read answers 402
+     * `api_units_limit_exceeded`, which a project the clone does not hold cannot (it answers 404),
+     * so that answer is its seed landing, and no route reads anything else of it.
      */
     const projectGaps = async (world: World, project: Declared['projects'][number]): Promise<string[]> => {
         const { role, seed } = project;
         const read = (path: string) => ownerRead(world, role, path);
         const query = (locale: string) => `project_id=${encodeURIComponent(project.id)}&locale=${encodeURIComponent(locale)}`;
         const base = formatLocale(seed.base_locale ?? 'en-us');
+
+        if (world.declared.keys.some((key) => key.project === project.id && key.usage_exhausted)) {
+            const res = await read(`/projects/${encodeURIComponent(project.id)}`);
+            return res.status === 402 && res.body?.error?.code === 'api_units_limit_exceeded' ? [] : [`${role} is not out of API units: its project read answered ${res.status}`];
+        }
 
         const keyGaps = async () => {
             const listed = await read(`/api-keys?project_id=${encodeURIComponent(project.id)}`);
