@@ -66,6 +66,17 @@ afterEach(() => {
 
 const warnings = () => warn.mock.calls.map((args: unknown[]) => args.map(String).join(' '));
 
+describe('MIG-4: the SDK\'s own rendering prints plain numbers too', () => {
+    it('a key hit\'s numbers stay plain digits when the formatter fails; control: grouped without plainNumbers', () => {
+        failure.force = true;
+        const template = fresh('{count, plural, one {# item} other {# items}} in {year}');
+        const quiet = { onFormatterFailure: () => {} };
+        expect(interpolate(template, { count: 1234, year: 2026 }, 'fr', { ...quiet, plainNumbers: true })).toMatch(/^1234 items in 2026 /);
+        const grouped = (n: number) => new Intl.NumberFormat('fr').format(n);
+        expect(interpolate(template, { count: 1234, year: 2026 }, 'fr', quiet)).toMatch(new RegExp(`^${grouped(1234)} items in ${grouped(2026)} `));
+    });
+});
+
 describe('the shared vector renders on this SDK', () => {
     it.each([
         [3, 'You have 3 cars'],

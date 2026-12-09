@@ -593,3 +593,54 @@ describe('a <name>_gender companion counts as used wherever name is a placeholde
         }
     });
 });
+
+describe('interpolate — plainNumbers prints a number as the legacy framework did (MIG-4)', () => {
+    const plain = { plainNumbers: true };
+    const grouped = (n: number, locale: string) => new Intl.NumberFormat(locale).format(n);
+
+    it.each(['en', 'fr', 'es', 'de-de'])('a plain argument is plain digits in %s; control: without it, grouped for the locale', (locale) => {
+        expect(interpolate('© {year} Northwind', { year: 2026 }, locale, plain)).toBe('© 2026 Northwind');
+        expect(interpolate('Total {n}', { n: 1234.5 }, locale, plain)).toBe('Total 1234.5');
+        expect(interpolate('© {year} Northwind', { year: 2026 }, locale)).toBe(`© ${grouped(2026, locale)} Northwind`);
+        expect(interpolate('Total {n}', { n: 1234.5 }, locale)).toBe(`Total ${grouped(1234.5, locale)}`);
+    });
+
+    it('a plural selects by the number and prints # as plain digits, an offset subtracted', () => {
+        const items = '{count, plural, one {# item} other {# items}}';
+        expect(interpolate(items, { count: 1 }, 'en', plain)).toBe('1 item');
+        expect(interpolate(items, { count: 1234 }, 'en', plain)).toBe('1234 items');
+        expect(interpolate(items, { count: 1234 }, 'en')).toBe('1,234 items');
+        expect(interpolate('{count, plural, one {# item} other {{count} items}} in {year}', { count: 1234, year: 2026 }, 'fr', plain)).toBe('1234 items in 2026');
+        expect(interpolate('{n, plural, offset:1 =1 {just you} other {# others}}', { n: 1234 }, 'en', plain)).toBe('1233 others');
+        expect(interpolate('{n, plural, offset:1 =1 {just you} other {# others}}', { n: 1234 }, 'en')).toBe('1,233 others');
+    });
+
+    it('an unstyled number argument is plain; a styled one and a date format as without it', () => {
+        expect(interpolate('{n, number} pts', { n: 12345 }, 'en', plain)).toBe('12345 pts');
+        expect(interpolate('{n, number} pts', { n: 12345 }, 'en')).toBe('12,345 pts');
+        for (const styled of ['{n, number, percent}', '{n, number, integer}', '{n, number, ::currency/EUR}']) {
+            expect(interpolate(styled, { n: 12345.5 }, 'en', plain), styled).toBe(interpolate(styled, { n: 12345.5 }, 'en'));
+        }
+        const when = new Date(Date.UTC(2026, 0, 2, 12));
+        expect(interpolate('On {d, date, medium}, {n} left', { d: when, n: 1500 }, 'en', plain)).toBe(
+            `On ${new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(when)}, 1500 left`
+        );
+    });
+
+    it('a bigint and a name a select selects on are written as given', () => {
+        expect(interpolate('{n} bytes', { n: 12345678901234567890n }, 'en', plain)).toBe('12345678901234567890 bytes');
+        expect(interpolate('{g, select, male {He} other {They}} paid {n}', { g: 'x', n: 12345 }, 'en', plain)).toBe('They paid 12345');
+    });
+
+    it('a sentence recovered from a missing argument keeps its numbers plain; control: grouped without it', () => {
+        const sentence = '{g, select, male {He} other {They}} bought {count, plural, one {# item} other {# items}}';
+        expect(interpolate(sentence, { count: 1234 }, 'en', { ...plain, onDefaulted: () => {} })).toBe('They bought 1234 items');
+        expect(interpolate(sentence, { count: 1234 }, 'en', { onDefaulted: () => {} })).toBe('They bought 1,234 items');
+    });
+
+    it('the simple path writes a number as plain digits too', () => {
+        expect(isICU('{n} of {total} done')).toBe(false);
+        expect(interpolate('{n} of {total} done', { n: 1500, total: 20000 }, 'en', plain)).toBe('1500 of 20000 done');
+        expect(interpolate('{n} of {total} done', { n: 1500, total: 20000 }, 'en')).toBe('1,500 of 20,000 done');
+    });
+});

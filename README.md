@@ -525,7 +525,7 @@ Values are converted to Langsys syntax as they are read:
     - `plain`, the default: no plurals, so a `|` is text.
 - **Anything the conversion cannot express**, such as a `|` in a `plain` file, `:Name`, or a formatted `%(amount).2f`, registers exactly as written and logs a warning naming the file and key.
 
-A plural's argument is `count`, so pass `{ count }` in params. `name` is what errors report. `namespace` makes a per-namespace file answer only keys under that prefix, with the namespace as their category. With several files, the first that holds a key answers.
+A plural's argument is `count`, so pass `{ count }` in params. A key hit prints its number params as plain digits, the way i18next and vue-i18n print them: `© {{year}}` with `{ year: 2026 }` shows `© 2026` in every locale, never `© 2,026`, and a count of 1234 shows `1234 items`. That holds for the key's translation too. A call that is not a key hit, a miss included, formats numbers for the locale. `name` is what errors report. `namespace` makes a per-namespace file answer only keys under that prefix, with the namespace as their category. With several files, the first that holds a key answers.
 
 This core reads `i18next`, `vue-i18n` and `plain`. A file in another format (`laravel`, `rails-i18n`, `gettext`, or a name ending `.php`, `.yml`, `.po` or `.mo`) makes `init` throw `LegacyFormatError`, naming the format and the file. Leave `legacyKeys` unset once the migration is done, and `t()` does no key lookup at all.
 

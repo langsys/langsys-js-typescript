@@ -35,6 +35,7 @@ Values are converted to Langsys syntax as they are read:
   - `plain`: no plurals, so a `|` is text.
 
   A plural's argument is `count`, so pass `{ count }` in params.
+- **Numbers print as plain digits on a key hit**, the way i18next and vue-i18n print them: `© {{year}}` with `{ year: 2026 }` shows `© 2026` in every locale, never `© 2,026`, and a count of 1234 shows `1234 items` while still selecting its plural branch. This holds for the key's translation too, and changes nothing that registers. A call that is not a key hit, a miss included, formats numbers for the locale, as `t()` always does. A styled argument (`{n, number, percent}`) and a date format as usual.
 - **What the conversion can't express** registers exactly as written, and a warning names the file and key: a `|` in a `plain` file, `:Name`, or a formatted `%(amount).2f`.
 
 **Other formats are refused.** `laravel`, `rails-i18n`, `gettext`, or a file named `.php`, `.yml`, `.po` or `.mo`: `init()` throws `LegacyFormatError`, naming the format and the file. Those belong to other SDKs' migration paths.
