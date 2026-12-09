@@ -51,6 +51,8 @@ const PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
 const NOT_THE_PACKAGES = new Set([
     // platform and runtime
     'localStorage', 'AsyncLocalStorage', 'HTMLElement', 'Intl', 'navigator', 'document', 'window', 'fetch',
+    // HTTP: the catalog's revalidation header (CACHE-3)
+    'ETag',
     // TypeScript
     'TemplateStringsArray',
     // third-party

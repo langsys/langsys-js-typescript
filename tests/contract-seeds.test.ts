@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import api from './contract-seeds/contract-api.js';
 import blockContent from './contract-seeds/contract-block-content.js';
+import catalogRevalidation from './contract-seeds/contract-catalog-revalidation.js';
 import hintLane from './contract-seeds/contract-hint-lane.js';
 import icu from './contract-seeds/contract-icu.js';
 import phraseExclusion from './contract-seeds/contract-phrase-exclusion.js';
@@ -22,6 +23,7 @@ import { renderSeedFile, seedFile, type SeedFile } from './contract-seeds/worlds
 const FILES: Record<string, SeedFile<string>> = {
     'contract-api': api,
     'contract-block-content': blockContent,
+    'contract-catalog-revalidation': catalogRevalidation,
     'contract-hint-lane': hintLane,
     'contract-icu': icu,
     'contract-phrase-exclusion': phraseExclusion,

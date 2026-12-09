@@ -369,7 +369,10 @@ describe('SRV-2: the page’s own lanes stay under the module-wide credentials, 
 });
 
 describe('SRV-2: what the scopes of a long-lived process keep', () => {
-    it('a shared catalog past its minute is dropped, not kept for the life of the process', async () => {
+    it('a shared catalog is dropped once no scope has asked for it in ten minutes, not kept for the life of the process', async () => {
+        // The clone answers every catalog with an ETag, so past its minute each is held to be
+        // revalidated (CACHE-3) until ten minutes pass with no scope asking for it.
+        const KEEP_MS = 10 * 60_000;
         const now = vi.spyOn(Date, 'now');
         const start = Date.now();
         now.mockReturnValue(start);
@@ -379,7 +382,15 @@ describe('SRV-2: what the scopes of a long-lived process keep', () => {
 
         now.mockReturnValue(start + 61_000);
         await createRequestScope({ locale: 'de', credentials: TWO() });
-        expect(_sharedCatalogCount()).toBe(1);
+        expect(_sharedCatalogCount(), 'past their minute, both are held for revalidation').toBe(3);
+
+        now.mockReturnValue(start + KEEP_MS - 1);
+        await createRequestScope({ locale: 'de', credentials: TWO() });
+        expect(_sharedCatalogCount(), 'control: inside the ten minutes nothing is dropped').toBe(3);
+
+        now.mockReturnValue(start + KEEP_MS);
+        await createRequestScope({ locale: 'de', credentials: TWO() });
+        expect(_sharedCatalogCount(), 'the two no scope asked for again are dropped').toBe(1);
     });
 
     it('a scope’s own grant leaves its misses to the client, and says so as a module grant does', async () => {

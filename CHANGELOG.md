@@ -1,3 +1,13 @@
+## 0.7.7 - unreleased
+
+### What's new
+
+- **A catalog held is revalidated instead of downloaded again.** The API answers a catalog with an `ETag`, and the core keeps it beside the catalog: in a browser it is saved in `localStorage` as `langsys:translations-etag:<projectid>:<locale>`, beside `langsys:translations:<projectid>:<locale>`. The next fetch of that catalog sends it as `If-None-Match`. While nothing has changed the API answers `304 Not Modified` with no body, the catalog held keeps serving, and the session's write decision and discovery setting are read from the `304`'s headers (`X-Langsys-Write-Enabled`, `X-Langsys-Discovery-Base-Locale-Only`); a `304` without the write header is not write-enabled. A catalog that changed is answered in full and replaces the one held, with its own `ETag`. A returning visitor whose catalog has not changed downloads none of it, and the API meters a `304` at two units, against about one per kilobyte of catalog.
+  - Only a catalog held whole, as the API answered it, is named by its `ETag`. A catalog seeded, loaded from a snapshot, or set by a binding through `sTranslations.set`, has none, so its next fetch downloads it in full. The core's own changes to the catalog it holds (phrases and blocks it has just registered) keep it.
+  - The `ETag` is saved only once its catalog is: a catalog that fails to save, as one can when `localStorage` is full, leaves no `ETag` behind to name an older copy.
+  - A server's request scopes share a catalog for a minute, as before. After the minute the next scope names it by its `ETag`, and a `304` keeps the same catalog for another minute. A catalog with an `ETag` is held for this until no scope has asked for it in ten minutes; one without is dropped after its minute.
+  - `LangsysAppAPI.getTranslations(locale, { etag })` sends `etag` as `If-None-Match`, and answers `notModified: true` for a `304`, with the flags its headers carry and the `ETag` it goes by. A `304` to a request that sent no `etag` leaves nothing to keep, so it answers as a failure. A full answer carries its `ETag` as `etag`. An `ETag` is kept and sent only when it is visible ASCII of at most 1024 characters. The types are exported as `CatalogFetchOptions` and `CatalogResponse`.
+
 ## 0.7.6 - 2026-12-05
 
 ### Fixed

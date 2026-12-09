@@ -25,8 +25,12 @@ import type { iCategories, iTranslations } from './types/translations.js';
  *
  * A catalog is fetched at most once per request, and shared read-only (frozen)
  * with scopes rendering the same locale under the same credentials within a
- * minute, so a busy locale costs one fetch rather than one per visitor. Nothing a
- * scope writes is visible to another scope or to the page.
+ * minute, so a busy locale costs one fetch rather than one per visitor. After
+ * the minute the next scope asks the API again, naming the catalog held by its
+ * ETag, and a `304` keeps it for another minute without downloading it
+ * (CACHE-3). A catalog that came with an ETag is held for that until ten
+ * minutes pass with no scope asking for it. Nothing a scope writes is visible
+ * to another scope or to the page.
  *
  * A scope may carry its own project id and API key (SRV-2), for a process that
  * renders for more than one project: every request the scope makes goes out under
@@ -123,7 +127,21 @@ export interface RequestScope {
 }
 
 const SHARE_MS = 60_000;
-const shared = new Map<string, { at: number; catalog: Promise<FetchedCatalog | null> }>();
+/** How long a catalog with an ETag is held for revalidation after the last scope that asked for it (CACHE-3). */
+const KEEP_MS = 10 * 60_000;
+
+interface SharedCatalog {
+    /** When the catalog was last fetched or confirmed: shared without asking for a minute from then. */
+    at: number;
+    /** When a scope last asked for it. */
+    usedAt: number;
+    /** The fetch in flight, or the one that settled. */
+    catalog: Promise<FetchedCatalog | null>;
+    /** The last catalog the API answered for this key, kept to be named by its ETag. */
+    held?: FetchedCatalog;
+}
+
+const shared = new Map<string, SharedCatalog>();
 
 /**
  * Open a request scope. Resolves once its catalog is in hand: the one passed,
@@ -359,45 +377,65 @@ class Scope implements RequestScope, ActiveScope {
     }
 }
 
-/** A catalog a scope fetched, with the write capability its key was answered with. */
+/** A catalog a scope fetched, with the write capability its key was answered with and its ETag. */
 interface FetchedCatalog {
     catalog: iCategories;
     writeEnabled: boolean | undefined;
+    /** The ETag that names this catalog, when the API sent one (CACHE-3). */
+    etag?: string;
 }
 
 /**
  * The catalog for a locale: shared within the minute if another scope fetched it under the
  * same credentials, else fetched once. Never shared across keys (SRV-2): the write
- * decision that comes back with a catalog is the key's that asked.
+ * decision that comes back with a catalog is the key's that asked. Past the minute, a
+ * catalog held with an ETag is named by it, and a `304` keeps it (CACHE-3).
  */
 function sharedCatalog(locale: string, credentials: ApiCredentials | undefined): Promise<FetchedCatalog | null> {
     const under = credentials ?? LangsysAppAPI.moduleCredentials();
     // A grant changes what the key may write, so a fetch made with one is shared only with scopes holding one.
     const key = `${under.projectid}\0${under.key}\0${under.writeGrant ? 'grant' : ''}\0${locale}`;
     const now = Date.now();
-    // Dropped once past the minute, so a process rendering for many projects keeps only the live ones.
-    for (const [held, entry] of shared) if (now - entry.at >= SHARE_MS) shared.delete(held);
+    // Dropped once past the minute, so a process rendering for many projects keeps only the live
+    // ones; one with an ETag is kept for revalidation until no scope has asked for it in ten minutes.
+    for (const [held, entry] of shared) {
+        const kept = entry.held?.etag !== undefined && now - entry.usedAt < KEEP_MS;
+        if (now - entry.at >= SHARE_MS && !kept) shared.delete(held);
+    }
     const hit = shared.get(key);
-    if (hit) return hit.catalog;
-    const catalog = fetchCatalog(locale, credentials).then((result) => {
-        // A failure is not shared: the next scope tries again.
-        if (result === null) shared.delete(key);
+    if (hit && now - hit.at < SHARE_MS) {
+        hit.usedAt = now;
+        return hit.catalog;
+    }
+    const held = hit?.held;
+    const entry: SharedCatalog = { at: now, usedAt: now, catalog: Promise.resolve(null), held };
+    entry.catalog = fetchCatalog(locale, credentials, held).then((result) => {
+        if (result !== null) entry.held = result;
+        // A failure is not shared: the next scope tries again, still naming what is held.
+        else if (shared.get(key) === entry) {
+            if (held?.etag !== undefined) entry.at = -Infinity;
+            else shared.delete(key);
+        }
         return result;
     });
-    shared.set(key, { at: now, catalog });
-    return catalog;
+    shared.set(key, entry);
+    return entry.catalog;
 }
 
-async function fetchCatalog(locale: string, credentials: ApiCredentials | undefined): Promise<FetchedCatalog | null> {
+async function fetchCatalog(locale: string, credentials: ApiCredentials | undefined, held?: FetchedCatalog): Promise<FetchedCatalog | null> {
     try {
-        const response = await LangsysAppAPI.getTranslations(locale, { credentials: credentials ?? LangsysAppAPI.moduleCredentials() });
+        const response = await LangsysAppAPI.getTranslations(locale, { credentials: credentials ?? LangsysAppAPI.moduleCredentials(), etag: held?.etag });
         // Under the module-wide key the answer is the process's write capability, as the
-        // page's fetch records it. A scope's own key answers for that scope alone.
+        // page's fetch records it. A scope's own key answers for that scope alone. A 304's
+        // comes from its headers (CACHE-3).
         if (!credentials) LangsysApp.Translations.applyWriteEnabled(answeredWriteDecision(response));
         if (response.errors) return null;
+        // The catalog held is current: the same frozen catalog serves on, under the ETag it now goes by.
+        if (response.notModified) return held ? { catalog: held.catalog, writeEnabled: answeredWriteDecision(response), etag: response.etag } : null;
         return {
             catalog: freeze(normalizeCatalog((isRecord(response.data) ? response.data : {}) as iCategories)),
             writeEnabled: answeredWriteDecision(response),
+            etag: response.etag,
         };
     } catch {
         return null;
