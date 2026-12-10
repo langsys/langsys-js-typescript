@@ -1,122 +1,145 @@
-# Publishing Guide for `langsys-js-typescript`
+# Releasing `langsys-js-typescript`
 
-This project includes an automated publishing script (`_dev_/publish.sh`) to streamline the release process.
+Every merge to `main` is released by `.github/workflows/publish.yml` once the tests pass on it (SDK
+spec REL-2), and each release is posted in the Langsys Logs channel in Mattermost (REL-1). Nobody
+publishes by hand. The version, the release notes and whether the release is announced come from
+the merge's markers, the ones the Langsys API's deploy reads, so a merge here is marked as one in
+langsys is.
 
-## Prerequisites
+## Marking a merge
 
-Before using the publishing script:
+Put the markers on the last line of the pull request's description, on a line of their own:
 
-1. **GitHub CLI (`gh`)** installed — see [`GITHUB_CLI_SETUP.md`](./GITHUB_CLI_SETUP.md).
-2. **npm authentication** configured (`npm login`).
-3. **Git** configured with push access to `git@github.com:langsys/langsys-js-typescript.git`.
-4. You're on the `main` branch with unpushed commits ready to release.
-5. `npm run build` succeeds locally.
-
-## Running
-
-```bash
-npm run release
-# or
-./_dev_/publish.sh
+```
+[bump:minor] [deploy_summary]
 ```
 
-## What the script does
+A marker counts only on a line of nothing but markers, so one named in a sentence is never read.
 
-1. **Verify prerequisites** — in this order; the ordering is load-bearing, see the comments in `publish.sh`
-    - `gh` installed and authenticated
-    - Current branch is `main`
-    - **Fetches from origin first**, so every check below reads current remote state rather than a stale remote-tracking ref
-    - Aborts if `origin/main` carries commits you do not have — publishing would force-push over them
-    - Aborts unless at least one unpushed commit exists. Already pushed? Add a new commit (`git commit --allow-empty -m "chore: prepare release"`) and let the script amend that. Do **not** `git commit --amend --no-edit` to re-stamp the pushed commit: that rewrites already-published history, and since 0.6.5 the divergence guard correctly refuses it
-2. **Version management**
-    - Reads current version from `package.json`
-    - Suggests the next patch version
-    - Validates the entered version against `x.y.z[-tag]` semver
-    - Confirms the version doesn't already exist as a tag
-3. **Build + version bump**
-    - Updates `version` in `package.json`
-    - Runs `npm install` to refresh `package-lock.json`
-    - Runs `npm run build` (tsup → `dist/`)
-4. **Git operations**
-    - Stages `package.json` + `package-lock.json`
-    - Amends the latest commit with the version bump appended to its message
-    - Force-pushes with `--force-with-lease` to origin
-    - Creates and pushes the `vx.y.z` tag
-5. **Release**
-    - Creates a GitHub release with auto-generated notes from commit history since the previous tag
-    - Publishes to npm
-6. **Rollback** (on any failure)
-    - Restores the original `package.json` version
-    - Resets the local commit if amended
-    - Deletes the local/remote tag if created
-    - Force-pushes the rollback if the amended commit was pushed
+| Marker | What it does |
+|---|---|
+| none | releases a patch of the last version |
+| `[bump:patch]`, `[bump:minor]`, `[bump:major]` | releases that bump of the last version |
+| `[version:X.Y.Z]` | releases exactly that version: three numbers, none starting with `0` unless it is `0`, no pre-release |
+| `[bump:none]` | merges without releasing; the next release takes in everything since the last one |
+| `[deploy_summary]` | the description, without its marker lines, is the release notes |
+| `[skip changelog]` | on a commit of the branch, leaves its subject out of the release notes |
+| `[skip notification]` | the release is not posted in Langsys Logs (`[notify]` beside it posts it anyway) |
 
-## Version format
+- **The version.** The last version is the highest `vX.Y.Z` tag. The merge's own markers decide;
+  only when they hold no version marker do those of the commits since the last version, where
+  `[bump:none]` does not count, since only the merge itself withholds a release. `[version:…]`
+  decides first, then `[bump:none]`, `[bump:major]`, `[bump:minor]` and `[bump:patch]`. A new
+  version must be higher than the last one and than every version npm lists. A misspelt marker
+  (`[bump:minro]`, `[Bump:Minor]`, `[ bump:minor]`, `[version:2.0.0-beta.1]`), or two different
+  `[version:…]` among the lines read, fails the run before anything is published; a
+  `[version:…]` on the merge settles the second.
+- **The release notes.** With `[deploy_summary]`, the description. Otherwise, or when the
+  description holds nothing but markers, the subjects of the commits since the last version,
+  newest first, without merge commits, as a list of at most 15. The GitHub releases are the
+  changelog: `CHANGELOG.md` holds the versions up to 0.7.7.
+- **Until the first release on merge.** v0.7.7 and every version before it were released by hand,
+  so `main` may hold changes past the last tag that a computed version would misname (a breaking
+  change released as a patch). Until a version is tagged on a commit holding
+  `_dev_/release-plan.mjs`, which is until the first release on merge, every merge carries
+  `[version:X.Y.Z]` or `[bump:none]`, and any other merge fails its run before anything is
+  published. The release that names its version ends it.
+- **Holding releases.** Repositories that ship together merge with `[bump:none]` until all are
+  ready, then each releases with a merge carrying its marker.
+- **Merging.** Merge with a merge commit. The repository's settings make it carry the pull
+  request's title and description, which is where the markers are read from.
 
-Standard semver: `x.y.z` or `x.y.z-tag` (e.g. `1.2.3`, `2.0.0-beta.1`).
+Every pull request runs **What a merge would release**, which prints the version and release notes
+its merge would release and fails on a marker that would fail the release. Editing the description
+runs it again. A manual run of the workflow (Actions → Release → Run workflow) does the same for
+the branch chosen and never releases.
 
-## Manual publishing
+## What a release run does
 
-If you'd rather not use the script:
+In one run, in this order, each step only if the one before it succeeded:
+
+1. **The tests**: `ci.yml`, called from the release workflow, so a merge runs them once.
+2. **The version and release notes**: `_dev_/release-plan.mjs` reads the markers and the tags.
+3. **The build**: `package.json` and the skill's frontmatter hold `0.0.0` on `main`; the run writes
+   the version into both with `npm pkg set version=X.Y.Z`, then type-checks and builds. The version
+   is never committed, since a commit from the workflow would race the next merge.
+4. **The skill check**: the skill may hold no unfilled `{{SLOT}}`, and `tests/skill-gate.test.ts`
+   holds it to the build.
+5. **The publish**: `npm publish --provenance` through npm's trusted publishing, so no npm token
+   is stored.
+6. **The tag and the GitHub release**: `gh release create vX.Y.Z --target <HEAD> --notes-file …`.
+   The tag comes after the publish, so a publish that fails leaves the version free for the next
+   run.
+7. **The announcement** in Langsys Logs (below).
+
+Pushes to `main` run one at a time, their tests included, in the order they reached `main`, each
+counting from the tag the run before it pushed, so a merge with quicker tests never releases before
+an earlier one. A run of an older merge that finds its changes already released in a later version,
+such as a re-run of its run, releases nothing and finishes green.
+
+## When a release run fails
+
+A run that fails, from its tests to its GitHub release, posts `**langsys-js-typescript X.Y.Z**
+release failed` (without the version when the run failed before it had one), with a link to the
+run and the job that failed. It posts whatever the merge's markers say, except on a merge that
+carries `[bump:none]`, which releases nothing.
+
+- **It failed before the publish.** Nothing was published and no tag was pushed. Fix the cause
+  and merge again, or re-run the run.
+- **Re-running a run.** A merge whose commit already carries its `vX.Y.Z` tag is released as that
+  version again, whatever its markers say: the re-run publishes only if npm does not list the
+  version, makes the GitHub release only if the tag has none, and posts the release again unless
+  the merge carries `[skip notification]`. A post that failed goes out by re-running its run.
+- **It published and failed before pushing its tag.** npm holds the version with no tag on its
+  commit, and refuses to publish it again, so the next merge's run that counts to the same version
+  fails. Push the tag on that run's commit by hand (`git tag vX.Y.Z <commit> && git push origin
+  vX.Y.Z`), re-run that run, which makes the release and posts it, then re-run the later merges'
+  failed runs.
+
+## The Langsys Logs announcement
+
+Once npm lists the new version, the release run posts it to the Langsys Logs channel in Mattermost
+as the `langsys` bot, with `_dev_/announce-release.sh`, reading the release back from GitHub. The
+post names the package and version, then links to the version on npm and to the release, then
+gives the release notes cut at 3,000 code points. Channel-wide mentions in the notes (`@all`,
+`@channel`, `@here`, in any letter case, and written with character references such as
+`&#64;channel`) are quieted, so a release never notifies the whole channel. It goes to
+Mattermost's `POST /posts` with the
+repository secrets `MATTERMOST_BASE_URL` (ending in `/api/v4`), `MATTERMOST_BOT_TOKEN` and
+`MATTERMOST_BOT_CHANNEL_ID`, none of them ever printed. If npm has not listed the version after
+five minutes, it posts anyway with a warning. A post that fails leaves a warning on the run and
+never fails the release.
+
+`.github/workflows/announce-release-dry-run.yml` runs the same script as a dry run on every push to
+a branch and every pull request, for the latest release, and on a manual run (Actions → "Langsys
+Logs announcement (dry run)" → Run workflow) for the tag given. It prints the payload it would
+send, posts nothing, warns when a secret is missing and fails when it cannot build a payload. To
+print a release's post locally, with the GitHub CLI signed in:
 
 ```bash
-# 1. Clean state on main
-git checkout main
-git status                                       # nothing uncommitted
-
-# 2. Bump the version in package.json manually
-
-# 3. Refresh lockfile and verify build
-npm install
-npm run build
-
-# 4. Commit
-git add package.json package-lock.json
-git commit -m "chore: bump version to x.y.z"
-
-# 5. Push and tag
-git push origin main
-git tag -a vx.y.z -m "Release vx.y.z"
-git push origin vx.y.z
-
-# 6. GitHub release
-gh release create vx.y.z --title "vx.y.z" --notes "Release notes here"
-
-# 7. Publish to npm
-npm publish
+gh api repos/langsys/langsys-js-typescript/releases/tags/vX.Y.Z | jq '{release: .}' > event.json
+DRY_RUN=1 _dev_/announce-release.sh event.json
 ```
 
-## Troubleshooting
+To print what the current branch would release: `node _dev_/release-plan.mjs --dry-run`.
 
-### `gh: command not found`
-Install via [`GITHUB_CLI_SETUP.md`](./GITHUB_CLI_SETUP.md).
+## Wiring (one-time)
 
-### `npm publish` fails with 403
-Run `npm login` to refresh your token. For org-scoped names, ensure you have publish rights on the org.
+- npm's package settings (https://www.npmjs.com/package/langsys-js-typescript/access) have a
+  Trusted Publisher entry: GitHub Actions, organization `langsys`, repository
+  `langsys-js-typescript`, workflow `publish.yml`, environment `npm-publish`.
+- The `npm-publish` environment's deployment rules let `main` deploy: a rule limited to tags
+  refuses the release job, which runs on a push to `main`.
+- The repository merges only with a merge commit, titled and written as the pull request is
+  (`merge_commit_title` `PR_TITLE`, `merge_commit_message` `PR_BODY`), with squash and rebase
+  merging off.
+- The repository secrets `MATTERMOST_BASE_URL`, `MATTERMOST_BOT_TOKEN` and
+  `MATTERMOST_BOT_CHANNEL_ID` exist.
+- `package-lock.json` is committed, for `npm ci`.
 
-### `Permission denied` on `publish.sh`
+To read the settings back:
+
 ```bash
-chmod +x _dev_/publish.sh
+gh api repos/langsys/langsys-js-typescript --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge, merge_commit_title, merge_commit_message}'
+gh api repos/langsys/langsys-js-typescript/environments/npm-publish/deployment-branch-policies --jq '.branch_policies[] | {name, type}'
 ```
-
-### Rollback didn't restore everything
-Manual recovery:
-```bash
-# Restore previous commit
-git reset --hard HEAD~1
-
-# Delete local tag
-git tag -d vx.y.z
-
-# Delete remote tag (if pushed)
-git push origin :refs/tags/vx.y.z
-
-# If you also need to roll back the amended commit
-git push --force-with-lease origin main
-```
-
-## Security notes
-
-- Never commit credentials.
-- The script uses `gh` and `npm` tokens from your local keychain — they don't touch the repo.
-- For CI publishing later, use GitHub Actions secrets and a granular npm automation token.

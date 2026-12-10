@@ -1,0 +1,48 @@
+name: Langsys Logs announcement (dry run)
+
+# Prints the post a release makes in the Langsys Logs channel, without posting it (SDK spec
+# REL-1): on every push to a branch and every pull request for the latest release, and on a
+# manual run for the version tag given. It runs the script the release run runs, on the release
+# as GitHub's API returns it, written to a file as {"release": …}, as the release run reads it. A
+# release run swallows a post that fails, so this is where a script that can no longer build one
+# shows. It is handed only whether each secret is set, never a value, and warns when one is
+# missing.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag whose announcement to print, such as v0.7.7. Nothing is posted.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Print the announcement
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: '1'
+          MATTERMOST_BASE_URL: ${{ secrets.MATTERMOST_BASE_URL != '' }}
+          MATTERMOST_BOT_TOKEN: ${{ secrets.MATTERMOST_BOT_TOKEN != '' }}
+          MATTERMOST_BOT_CHANNEL_ID: ${{ secrets.MATTERMOST_BOT_CHANNEL_ID != '' }}
+        # A tag with no release reads as a release with empty notes.
+        run: |
+          if [ -z "$TAG" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
+          elif ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json" 2>/dev/null; then
+            echo "$TAG has no release, so it reads as one with empty notes."
+            jq -n --arg tag "$TAG" '{tag_name: $tag, body: ""}' > "$RUNNER_TEMP/release.json"
+          fi
+          jq '{release: .}' "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/event.json"
+          _dev_/announce-release.sh "$RUNNER_TEMP/event.json"

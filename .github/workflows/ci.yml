@@ -1,9 +1,10 @@
 name: CI
 
+# On a push to main the release workflow (publish.yml) calls this one before it releases, so a
+# merge runs the tests once; on its own it runs on pull requests.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   check:
