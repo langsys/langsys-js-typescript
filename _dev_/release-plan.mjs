@@ -9,8 +9,9 @@
  *                                            pull request its title and description, read from the
  *                                            event file, stand for the merge's message; on a manual
  *                                            run, HEAD's own
- *   node _dev_/release-plan.mjs --withheld   exits 0 when HEAD releases nothing ([bump:none]), 1
- *                                            when it releases or fails, for the failure notice
+ *   node _dev_/release-plan.mjs --withheld   prints `withheld` when HEAD releases nothing
+ *                                            ([bump:none]), and nothing when it releases or fails,
+ *                                            for the failure notice
  *
  * A release run writes `release`, `version`, `tag`, `publish`, `notify` and `notes_file` to
  * $GITHUB_OUTPUT, and the summary to `notes.md` in $RELEASE_DIR ($RUNNER_TEMP/release by default).
@@ -30,7 +31,7 @@
  * whatever its markers say, so its run can be re-run: it publishes only when npm does not list the
  * version. When the last version's tag is on a commit HEAD does not reach, a later merge was
  * released first: if that commit descends from HEAD, HEAD's changes went out in it and the run
- * releases nothing; otherwise it fails. Until the last version is tagged on a commit holding this
+ * releases nothing, whatever HEAD's markers say; otherwise it fails. Until the last version is tagged on a commit holding this
  * script, which is until the first release on merge (and in a repository with no version tag), main
  * may hold changes past it that a computed version would misname, so every push's HEAD carries
  * `[version:X.Y.Z]`, which releases that version, or `[bump:none]`, which merges without releasing.
@@ -44,10 +45,10 @@
 
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 /** This script's path in the repository: a version tagged on a commit without it was not released on a merge. */
 export const PLAN_SCRIPT = '_dev_/release-plan.mjs';
@@ -275,6 +276,29 @@ function headMessageFor(dryRun, env) {
     return git(['log', '-1', '--format=%B', 'HEAD']);
 }
 
+/** A release's body as the notes file holds it: the notes and a final newline, or nothing. */
+export function releaseBody(notes) {
+    return notes === '' ? '' : `${notes}\n`;
+}
+
+/**
+ * GitHub refuses a release whose body is over 125,000 characters, and the release is made after
+ * the publish, so longer notes fail the run before anything is published. JavaScript's length
+ * counts UTF-16 code units, never fewer than the characters GitHub counts.
+ */
+const RELEASE_BODY_LIMIT = 125_000;
+
+function checkedNotes(notes) {
+    const length = releaseBody(notes).length;
+    if (length > RELEASE_BODY_LIMIT) {
+        throw new ReleaseError(
+            `The release notes are ${length} characters, over the ${RELEASE_BODY_LIMIT} GitHub allows a release. ` +
+                "Shorten HEAD's description, or leave out [deploy_summary] to release the commit subjects."
+        );
+    }
+    return notes;
+}
+
 /**
  * What this run releases: `{ release: false, reason }`, or `{ release: true, version, tag, publish,
  * notify, notes, reason }`. Throws a ReleaseError when it must fail before anything is published.
@@ -297,12 +321,27 @@ export function plan({ dryRun = false, env = process.env } = {}) {
             tag: own.tag,
             publish: !listed,
             notify,
-            notes: summary(headMessage, commitsIn(before ? `${before.tag}..HEAD` : 'HEAD')),
+            notes: checkedNotes(summary(headMessage, commitsIn(before ? `${before.tag}..HEAD` : 'HEAD'))),
             reason: `HEAD carries ${own.tag}, so this run releases ${own.version} again: ${listed ? 'npm lists it, so nothing is published' : 'npm does not list it, so it is published'}.`,
         };
     }
 
     const last = tags[0];
+    // A merge a later release already holds went out in it, so its markers are never read: a re-run
+    // of a run its own markers failed finishes green, releasing nothing.
+    if (last && !reaches(head, last.commit)) {
+        if (reaches(last.commit, head)) {
+            return {
+                release: false,
+                reason: `${last.tag}, on ${last.commit.slice(0, 7)}, was released from a later merge that holds this one, so this run releases nothing.`,
+            };
+        }
+        throw new ReleaseError(
+            `${last.tag}, the last version, is on ${last.commit.slice(0, 7)}, which neither this HEAD reaches nor holds this HEAD. ` +
+                'Releasing it would publish code older than the last release under a newer version.'
+        );
+    }
+
     const commits = commitsIn(last ? `${last.tag}..HEAD` : 'HEAD');
     const decision = decide(headMessage, commits);
     if (decision.kind === 'none') {
@@ -320,19 +359,6 @@ export function plan({ dryRun = false, env = process.env } = {}) {
             last
                 ? `${last.tag}, the last version, was not released on a merge, so main may hold changes past it that a computed version would misname. Until a release on merge is tagged, ${how}`
                 : `This repository has no version tag, so its first release is named, never computed: ${how}`
-        );
-    }
-
-    if (last && !reaches(head, last.commit)) {
-        if (reaches(last.commit, head)) {
-            return {
-                release: false,
-                reason: `${last.tag}, on ${last.commit.slice(0, 7)}, was released from a later merge that holds this one, so this run releases nothing.`,
-            };
-        }
-        throw new ReleaseError(
-            `${last.tag}, the last version, is on ${last.commit.slice(0, 7)}, which neither this HEAD reaches nor holds this HEAD. ` +
-                'Releasing it would publish code older than the last release under a newer version.'
         );
     }
 
@@ -358,7 +384,7 @@ export function plan({ dryRun = false, env = process.env } = {}) {
         tag: `v${version}`,
         publish: true,
         notify,
-        notes: summary(headMessage, commits),
+        notes: checkedNotes(summary(headMessage, commits)),
         reason: `Releasing ${version}, ${how}${where}, after ${last ? last.tag : 'no version tag'}.`,
     };
 }
@@ -383,7 +409,15 @@ function printQuoted(text) {
 }
 
 function main(argv, env) {
-    if (argv.includes('--withheld')) process.exit(withheld() ? 0 : 1);
+    if (argv.includes('--withheld')) {
+        // The failure notice reads the word, not the exit status, so a plan that never ran, or
+        // failed, leaves a failed run posted.
+        if (withheld()) {
+            console.log('withheld');
+            process.exit(0);
+        }
+        process.exit(1);
+    }
     const dryRun = argv.includes('--dry-run');
     let result;
     try {
@@ -412,7 +446,7 @@ function main(argv, env) {
         const dir = env.RELEASE_DIR || (env.RUNNER_TEMP ? join(env.RUNNER_TEMP, 'release') : mkdtempSync(join(tmpdir(), 'release-')));
         mkdirSync(dir, { recursive: true });
         const notesFile = join(dir, 'notes.md');
-        writeFileSync(notesFile, result.notes === '' ? '' : `${result.notes}\n`);
+        writeFileSync(notesFile, releaseBody(result.notes));
         Object.assign(outputs, {
             version: result.version,
             tag: result.tag,
@@ -429,4 +463,18 @@ function main(argv, env) {
     else process.stdout.write(lines);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2), process.env);
+/**
+ * Whether node was started with this file. Node gives the main module's URL with every symlink in
+ * its path resolved and argv[1] as written, so the two are compared as real paths: a checkout
+ * reached through a symlink, as macOS's temporary folders are, still runs.
+ */
+function startedAsScript() {
+    if (!process.argv[1]) return false;
+    try {
+        return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+    } catch {
+        return false;
+    }
+}
+
+if (startedAsScript()) main(process.argv.slice(2), process.env);

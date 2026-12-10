@@ -10,10 +10,10 @@
  * `_bump_marker` give for the same messages, where the rule reads them the same.
  *
  * The workflow is read and its steps run as a runner runs them: their own `run` text under
- * `bash --noprofile --norc -eo pipefail`, with a stand-in `gh`.
+ * `bash -e`, the shell a runner gives a step that names none, with a stand-in `gh`.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -381,6 +381,19 @@ describe('a merge a later release already holds', () => {
         repo.checkout('side');
         expect(refused(repo)).toContain('older than the last release');
     });
+
+    it('releases nothing, green, whatever its markers say, when a re-run reads one that failed its own run', () => {
+        for (const markers of ['[bump:minro]', '[version:1.2.0]\n[version:1.3.0]', '[Bump:Minor]']) {
+            const repo = new Repo();
+            repo.commit('Released');
+            repo.tag('v1.0.0');
+            const failed = repo.commit(`First merge\n\n${markers}`);
+            repo.commit('Second merge\n\n[version:1.1.0]');
+            repo.tag('v1.1.0');
+            repo.checkout(failed);
+            expect(releasesNothing(repo), markers).toContain('v1.1.0');
+        }
+    });
 });
 
 describe('a HEAD that already carries its tag', () => {
@@ -421,6 +434,16 @@ describe('the release notes', () => {
         const r = plan(after('v1.0.0', `Merge pull request #7 from langsys/feature\r\n\r\n${description}`));
         expect(r.outputs.version).toBe('1.1.0');
         expect(r.notes).toBe('## What changed\n\n- One thing\n- Another `$(thing)`\n');
+    });
+
+    it('fail the run before anything is published when their body is over the 125,000 characters GitHub allows a release', () => {
+        // The notes file holds the notes and a final newline.
+        const description = (length: number) => `Merge\n\n${'x'.repeat(length - 1)}\n\n[deploy_summary]`;
+        expect(plan(after('v1.0.0', description(125_000))).notes).toHaveLength(125_000);
+        expect(refused(after('v1.0.0', description(125_001)))).toContain('The release notes are 125001 characters, over the 125000 GitHub allows a release');
+        const rerun = after('v1.0.0', description(125_001));
+        rerun.tag('v1.0.1');
+        expect(refused(rerun)).toContain('over the 125000 GitHub allows a release');
     });
 
     it('are the commit subjects when [deploy_summary] leaves nothing but markers', () => {
@@ -630,18 +653,30 @@ describe('a dry run', () => {
 });
 
 describe('--withheld, for the failure notice', () => {
-    function withheld(repo: Repo): number | null {
-        return spawnSync('node', [PLAN, '--withheld'], { cwd: repo.dir, encoding: 'utf8' }).status;
+    /** What the plan prints and how it exits, run from `script`, the checkout's by default. */
+    function withheld(repo: Repo, script = PLAN): { code: number | null; stdout: string } {
+        const r = spawnSync('node', [script, '--withheld'], { cwd: repo.dir, encoding: 'utf8' });
+        return { code: r.status, stdout: r.stdout };
     }
+    const WITHHELD = { code: 0, stdout: 'withheld\n' };
+    const RELEASES = { code: 1, stdout: '' };
 
-    it('says a HEAD carrying [bump:none] releases nothing, and every other HEAD releases', () => {
-        expect(withheld(after('v1.0.0', 'Docs\n\n[bump:none] [skip notification]'))).toBe(0);
-        expect(withheld(after('v1.0.0', 'Change'))).toBe(1);
-        expect(withheld(after('v1.0.0', 'Change\n\n[version:2.0.0] [bump:none]'))).toBe(1);
-        expect(withheld(after('v1.0.0', 'Change\n\n[bump:none] [bump:minro]'))).toBe(1);
+    it('says withheld for a HEAD carrying [bump:none], which releases nothing, and nothing for every other HEAD', () => {
+        expect(withheld(after('v1.0.0', 'Docs\n\n[bump:none] [skip notification]'))).toEqual(WITHHELD);
+        expect(withheld(after('v1.0.0', 'Change'))).toEqual(RELEASES);
+        expect(withheld(after('v1.0.0', 'Change\n\n[version:2.0.0] [bump:none]'))).toEqual(RELEASES);
+        expect(withheld(after('v1.0.0', 'Change\n\n[bump:none] [bump:minro]'))).toEqual(RELEASES);
         const tagged = after('v1.0.0', 'Docs\n\n[bump:none]');
         tagged.tag('v1.0.1');
-        expect(withheld(tagged)).toBe(1);
+        expect(withheld(tagged)).toEqual(RELEASES);
+    });
+
+    it('runs from a path through a symlink, as a checkout under macOS\'s temporary folders is reached', () => {
+        const link = join(tempDir('release-plan-link-'), '_dev_');
+        symlinkSync(join(ROOT, '_dev_'), link);
+        const script = join(link, 'release-plan.mjs');
+        expect(withheld(after('v1.0.0', 'Change'), script)).toEqual(RELEASES);
+        expect(withheld(after('v1.0.0', 'Docs\n\n[bump:none]'), script)).toEqual(WITHHELD);
     });
 });
 
@@ -694,12 +729,29 @@ function needsOf(job: Job): string[] {
     return job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs];
 }
 
-/** A step's `run` as a runner runs it, in `cwd`, with the stand-ins first on PATH. */
+/**
+ * A step's `run` as a runner runs it, in `cwd`, with the stand-ins first on PATH: under `bash -e`,
+ * the shell a runner gives a step that names none, so a failure inside a pipeline does not stop it.
+ */
 function runStep(step: Step, cwd: string, env: Env, standin: string) {
     const full: Record<string, string> = { PATH: `${join(standin, 'bin')}:${process.env.PATH}`, HOME: process.env.HOME ?? cwd, STANDIN_DIR: standin };
     for (const [k, v] of Object.entries(env)) if (v !== undefined) full[k] = v;
-    return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run!], { cwd, env: full, encoding: 'utf8' });
+    return spawnSync('bash', ['-e', '-c', step.run!], { cwd, env: full, encoding: 'utf8' });
 }
+
+describe('the steps run here as a runner runs them', () => {
+    it('in its default shell: no step of any workflow names a shell, and runStep, like the runner, goes on past a failure inside a pipeline', () => {
+        for (const file of readdirSync(WORKFLOWS)) {
+            for (const [name, job] of Object.entries(workflow(file).jobs as Record<string, Job>)) {
+                for (const step of job.steps ?? []) expect(step, `${file} ${name}`).not.toHaveProperty('shell');
+            }
+        }
+        const r = runStep({ run: 'false | true\necho after' }, tempDir('release-plan-shell-'), {}, standins());
+        expect(r.status).toBe(0);
+        expect(r.stdout).toBe('after\n');
+        expect(runStep({ run: 'false\necho after' }, tempDir('release-plan-shell-'), {}, standins()).status).toBe(1);
+    });
+});
 
 describe('publish.yml', () => {
     it('runs on a push to main, runs dry runs on a pull request to main, edits included, and by hand', () => {
@@ -761,6 +813,19 @@ describe('publish.yml', () => {
         expect(tagged).toBeGreaterThan(published);
         expect(announced).toBeGreaterThan(tagged);
         expect(releaseSteps[tagged].run).toContain('--target "$GITHUB_SHA"');
+    });
+
+    it('keeps no git credentials in a job whose token can write, and installs npm 11 from 11.5.1, never whatever is latest', () => {
+        const writers = Object.entries(jobs).filter(([, job]) => Object.values(job.permissions ?? {}).includes('write') && job.steps);
+        expect(writers.map(([name]) => name)).toEqual(['release']);
+        for (const [name, job] of writers) {
+            const checkouts = job.steps!.filter((s) => s.uses?.startsWith('actions/checkout@'));
+            expect(checkouts.length, name).toBeGreaterThan(0);
+            for (const checkout of checkouts) expect(checkout.with?.['persist-credentials'], name).toBe(false);
+        }
+        const install = releaseSteps.find((s) => s.name === 'Install');
+        expect(install?.run).toContain('npm install -g npm@^11.5.1\n');
+        expect(workflowText('publish.yml')).not.toContain('npm@latest');
     });
 
     it('skips a version npm lists only through the plan, which says so only for a HEAD that carries its tag', () => {

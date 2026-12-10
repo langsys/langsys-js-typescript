@@ -36,8 +36,9 @@ A marker counts only on a line of nothing but markers, so one named in a sentenc
   `[version:…]` on the merge settles the second.
 - **The release notes.** With `[deploy_summary]`, the description. Otherwise, or when the
   description holds nothing but markers, the subjects of the commits since the last version,
-  newest first, without merge commits, as a list of at most 15. The GitHub releases are the
-  changelog: `CHANGELOG.md` holds the versions up to 0.7.7.
+  newest first, without merge commits, as a list of at most 15. Notes over the 125,000
+  characters GitHub allows a release fail the run before anything is published. The GitHub
+  releases are the changelog: `CHANGELOG.md` holds the versions up to 0.7.7.
 - **Until the first release on merge.** v0.7.7 and every version before it were released by hand,
   so `main` may hold changes past the last tag that a computed version would misname (a breaking
   change released as a patch). Until a version is tagged on a commit holding
@@ -51,8 +52,9 @@ A marker counts only on a line of nothing but markers, so one named in a sentenc
 
 Every pull request runs **What a merge would release**, which prints the version and release notes
 its merge would release and fails on a marker that would fail the release. Editing the description
-runs it again. A manual run of the workflow (Actions → Release → Run workflow) does the same for
-the branch chosen and never releases.
+runs it again. A manual run of the workflow (Actions → Release → Run workflow) reads the tip of
+the branch chosen in place of a description, printing what a push of that commit to `main` would
+release, and never releases.
 
 ## What a release run does
 
@@ -75,7 +77,7 @@ In one run, in this order, each step only if the one before it succeeded:
 Pushes to `main` run one at a time, their tests included, in the order they reached `main`, each
 counting from the tag the run before it pushed, so a merge with quicker tests never releases before
 an earlier one. A run of an older merge that finds its changes already released in a later version,
-such as a re-run of its run, releases nothing and finishes green.
+such as a re-run of its run, releases nothing and finishes green, whatever its markers say.
 
 ## When a release run fails
 
@@ -121,7 +123,9 @@ gh api repos/langsys/langsys-js-typescript/releases/tags/vX.Y.Z | jq '{release: 
 DRY_RUN=1 _dev_/announce-release.sh event.json
 ```
 
-To print what the current branch would release: `node _dev_/release-plan.mjs --dry-run`.
+To print what pushing the current HEAD to `main` would release, its own commit message read as the
+merge's: `node _dev_/release-plan.mjs --dry-run`. A description's markers are tried on its pull
+request, whose run reads the description.
 
 ## Wiring (one-time)
 
@@ -141,5 +145,10 @@ To read the settings back:
 
 ```bash
 gh api repos/langsys/langsys-js-typescript --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge, merge_commit_title, merge_commit_message}'
+gh api repos/langsys/langsys-js-typescript/environments/npm-publish --jq '.deployment_branch_policy'
 gh api repos/langsys/langsys-js-typescript/environments/npm-publish/deployment-branch-policies --jq '.branch_policies[] | {name, type}'
 ```
+
+The environment's policy is `{"custom_branch_policies":true,"protected_branches":false}`, and its
+rules list `main` as a `branch`, beside the `v*` tags; the second command lists nothing under any
+other policy, so it is read only after the first.

@@ -60,10 +60,13 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
     steps:
-      # The whole history and every tag: the last version is the highest vX.Y.Z tag.
+      # The whole history and every tag: the last version is the highest vX.Y.Z tag. This job's
+      # token can write, and nothing in it pushes with git, so the checkout keeps no credentials
+      # for the steps after it, which run the packages' install scripts.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v5
         with:
@@ -79,11 +82,13 @@ jobs:
         id: plan
         run: node _dev_/release-plan.mjs
 
-      # OIDC trusted publishing (tokenless) requires npm >= 11.5.1; Node 22 ships npm 10.x.
+      # OIDC trusted publishing (tokenless) requires npm >= 11.5.1; Node 22 ships npm 10.x. The
+      # range stays within npm 11, so a new major is a change made here, never one a release
+      # picks up.
       - name: Install
         if: steps.plan.outputs.publish == 'true'
         run: |
-          npm install -g npm@latest
+          npm install -g npm@^11.5.1
           npm ci
 
       # main holds 0.0.0 in package.json and in the skill's frontmatter; what is built holds the

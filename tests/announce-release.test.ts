@@ -8,7 +8,7 @@
  * refuses anything else; an `npm` on PATH that answers `npm view` from a list, late or never;
  * and a `gh` that answers a release as GitHub's API does. Recorders in front of curl and jq keep
  * every argument either was given. The workflow steps run as a runner runs them: their own `run` text under
- * `bash --noprofile --norc -eo pipefail`, with the env their workflow gives them.
+ * `bash -e`, the shell a runner gives a step that names none, with the env their workflow gives them.
  *
  * CI runs this file on Linux, where one environment variable or argument over 128 KiB is
  * refused; macOS has no such limit, so there the large-notes case passes either way.
@@ -209,9 +209,9 @@ function run(args: string[], env: Env, cwd = ROOT): Promise<Run> {
     });
 }
 
-/** A step's `run` text as a runner on Linux runs it. */
+/** A step's `run` text as a runner on Linux runs a step that names no shell: `bash -e`, no pipefail. */
 function runStep(text: string, env: Env, cwd = ROOT): Promise<Run> {
-    return run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', text], env, cwd);
+    return run(['bash', '-e', '-c', text], env, cwd);
 }
 
 interface Release {
@@ -694,6 +694,15 @@ describe('a failed release run', () => {
         expect(requests).toBe(0);
     });
 
+    it('posts when the plan never says withheld: a plan that exits 0 saying nothing does not withhold it', async () => {
+        const repo = repoWithHead('Docs\n\n[bump:none]');
+        writeFileSync(join(repo, '_dev_/release-plan.mjs'), 'process.exit(0);\n');
+        const r = await failed('Tests', repo);
+        expect(r.code).toBe(0);
+        expect(r.stdout).not.toMatch(WARNING);
+        expect(posts.map((p) => p.message)).toEqual([failedMessage('Tests')]);
+    });
+
     it('posts for a HEAD whose [bump:none] a version beside it overrides, or that carries its own tag', async () => {
         await failed('Release', repoWithHead('Merge\n\n[version:1.0.0] [bump:none]'));
         await failed('Release', repoWithHead('Docs\n\n[bump:none]', 'v0.7.8'), { RELEASE_VERSION: '0.7.8' });
@@ -820,6 +829,15 @@ function runnerEnv(env: Record<string, string>, present: readonly SecretName[] =
 }
 
 const SECRETS_ENV = Object.fromEntries(SECRET_NAMES.map((n) => [n, `\${{ secrets.${n} }}`]));
+
+describe('the steps run here', () => {
+    it('run as a runner runs a step that names no shell: past a failure inside a pipeline, stopped by any other', async () => {
+        const piped = await runStep('false | true\necho after', {}, dir);
+        expect(piped.code).toBe(0);
+        expect(piped.stdout).toBe('after\n');
+        expect((await runStep('false\necho after', {}, dir)).code).toBe(1);
+    });
+});
 
 describe("publish.yml's announcement", () => {
     const publish = workflow('publish.yml');

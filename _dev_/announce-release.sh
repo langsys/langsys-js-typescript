@@ -84,8 +84,9 @@ warn() {
     if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::$1"; else echo "Warning: $1"; fi
 }
 
-# A merge that carries [bump:none] releases nothing, so nothing of it failed to release.
-if [ -n "$failed" ] && node "$root/_dev_/release-plan.mjs" --withheld; then
+# A merge that carries [bump:none] releases nothing, so nothing of it failed to release. The plan
+# says so in a word, so a plan that never ran, or failed, leaves the failure posted.
+if [ -n "$failed" ] && [ "$(node "$root/_dev_/release-plan.mjs" --withheld)" = withheld ]; then
     echo "HEAD carries [bump:none] and releases nothing, so its failure is not posted."
     exit 0
 fi
