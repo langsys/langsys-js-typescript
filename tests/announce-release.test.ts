@@ -110,13 +110,15 @@ const REAL_JQ = realPath('jq');
 
 const STANDINS: Record<string, string> = {
     // `npm view <package>@<version> version …`: prints the version when NPM_LISTS names it and
-    // more than NPM_LISTS_AFTER reads came before, answers E404 otherwise, never with NPM_HANGS.
+    // more than NPM_LISTS_AFTER reads came before, answers E404 otherwise, never with NPM_HANGS,
+    // and not on its first NPM_HANGS_FIRST reads.
     npm: `#!/bin/sh
 printf '%s\\n' "$*" >> "$STANDIN_DIR/npm.log"
 [ "$1" = view ] || exit 2
-[ -n "\${NPM_HANGS:-}" ] && exec sleep 6061
-version="\${2##*@}"
 reads=$(wc -l < "$STANDIN_DIR/npm.log")
+[ -n "\${NPM_HANGS:-}" ] && exec sleep 6061
+[ "$reads" -le "\${NPM_HANGS_FIRST:-0}" ] && exec sleep 6061
+version="\${2##*@}"
 case " \${NPM_LISTS:-} " in
     *" $version "*) [ "$reads" -gt "\${NPM_LISTS_AFTER:-0}" ] && { echo "$version"; exit 0; } ;;
 esac
@@ -223,7 +225,14 @@ function eventFile(release: Release | string): string {
     return file;
 }
 
-/** A release run's environment: the secrets as their values, a short wait for npm. */
+/** A warning as the script writes it: a workflow command on a runner, plain text anywhere else. */
+const WARNING = /^(?:::warning::|Warning: )/m;
+
+/**
+ * A release run's environment: the secrets as their values, a short wait for npm. A read the
+ * stand-in answers ends as soon as it answers, so the read limit only bounds one that hangs; it is
+ * long enough that a loaded machine still starts the stand-in before a read is ended.
+ */
 function releaseEnv(over: Env = {}): Env {
     return {
         GITHUB_REPOSITORY: REPO,
@@ -231,7 +240,7 @@ function releaseEnv(over: Env = {}): Env {
         MATTERMOST_BOT_TOKEN: TOKEN,
         MATTERMOST_BOT_CHANNEL_ID: CHANNEL,
         ANNOUNCE_NPM_WINDOW: '2',
-        ANNOUNCE_NPM_READ_LIMIT: '1',
+        ANNOUNCE_NPM_READ_LIMIT: '10',
         ANNOUNCE_NPM_INTERVAL: '1',
         ...over,
     };
@@ -530,7 +539,7 @@ describe('a release run', () => {
     it('posts the message once to the stand-in Mattermost, as the bot, with no warning', async () => {
         const r = await announce(release('Notes.'));
         expect(r.code).toBe(0);
-        expect(r.stdout).not.toContain('::warning::');
+        expect(r.stdout).not.toMatch(WARNING);
         expect(r.stdout).toContain(`Announced ${PACKAGE} 0.7.8 in Langsys Logs.`);
         expect(posts).toEqual([{ channel_id: CHANNEL, message: `${title('0.7.8')}\n${links('0.7.8')}\n\nNotes.` }]);
         expect(requests).toBe(1);
@@ -592,10 +601,14 @@ describe('a release run', () => {
         expect(requests).toBe(0);
     });
 
-    it('waits for npm to list the version, then posts without a warning', async () => {
-        const r = await announce(release('Notes.'), { NPM_LISTS_AFTER: '2', ANNOUNCE_NPM_WINDOW: '5' });
-        expect(r.stdout).not.toContain('::warning::');
-        expect(logLines('npm.log')).toHaveLength(3);
+    // How many reads fit in a window depends on how loaded the machine is, so a case that counts
+    // reads has a window it never reaches, and a case that reaches its window counts none.
+    const READ = `view ${PACKAGE}@0.7.8 version --prefer-online --fetch-retries=0 --fetch-timeout=20000`;
+
+    it('waits for npm to list the version, reading it again until it does, then posts without a warning', async () => {
+        const r = await announce(release('Notes.'), { NPM_LISTS_AFTER: '2', ANNOUNCE_NPM_WINDOW: '20' });
+        expect(r.stdout).not.toMatch(WARNING);
+        expect(logLines('npm.log')).toEqual([READ, READ, READ]);
         expect(posts).toHaveLength(1);
     });
 
@@ -603,22 +616,26 @@ describe('a release run', () => {
         const r = await announce(release('Notes.'), { NPM_LISTS: '' });
         expect(r.code).toBe(0);
         expect(r.stdout).toContain(`npm did not list ${PACKAGE}@0.7.8 within 2 seconds; announcing it anyway.`);
-        expect(logLines('npm.log').length).toBeGreaterThanOrEqual(2);
         expect(posts).toHaveLength(1);
     });
 
-    it('ends each read of a registry that never answers at its own limit, and the wait at its window', async () => {
-        const r = await announce(release('Notes.'), { NPM_HANGS: '1', ANNOUNCE_NPM_WINDOW: '3', GITHUB_ACTIONS: 'true' });
+    it('ends a read of a registry that never answers at its limit, and reads again', async () => {
+        const r = await announce(release('Notes.'), { NPM_HANGS_FIRST: '1', ANNOUNCE_NPM_READ_LIMIT: '2', ANNOUNCE_NPM_WINDOW: '20' });
+        expect(r.code).toBe(0);
+        expect(r.stdout).not.toMatch(WARNING);
+        expect(logLines('npm.log')).toEqual([READ, READ]);
+        expect(posts).toHaveLength(1);
+        expect(execFileSync('ps', ['-A', '-o', 'args'], { encoding: 'utf8' })).not.toContain('sleep 6061');
+    });
+
+    it('ends the wait at its window when no read of the registry ever answers', async () => {
+        const r = await announce(release('Notes.'), { NPM_HANGS: '1', ANNOUNCE_NPM_READ_LIMIT: '1', ANNOUNCE_NPM_WINDOW: '3', GITHUB_ACTIONS: 'true' });
         expect(r.code).toBe(0);
         // The 3-second window, then a last read ended at most two seconds after it starts (its
-        // 1-second limit, counted in whole seconds), and the post: well short of the stand-in's hang.
-        expect(r.ms).toBeLessThan(12_000);
+        // 1-second limit, counted in whole seconds), and the post: far short of the stand-in's
+        // 6061-second hang, with room for a loaded machine.
+        expect(r.ms).toBeLessThan(20_000);
         expect(r.stdout).toContain(`::warning::npm did not list ${PACKAGE}@0.7.8 within 3 seconds; announcing it anyway.`);
-        const reads = logLines('npm.log');
-        expect(reads.length).toBeGreaterThanOrEqual(2);
-        for (const read of reads) {
-            expect(read).toBe(`view ${PACKAGE}@0.7.8 version --prefer-online --fetch-retries=0 --fetch-timeout=20000`);
-        }
         expect(posts).toHaveLength(1);
         expect(execFileSync('ps', ['-A', '-o', 'args'], { encoding: 'utf8' })).not.toContain('sleep 6061');
     });
@@ -630,7 +647,7 @@ describe('the release the run has made, read back from GitHub', () => {
         writeFileSync(join(dir, 'tag-v0.7.8.json'), JSON.stringify({ id: 7, tag_name: 'v0.7.8', body, draft: false }));
         const r = await run([SCRIPT, '--release', 'v0.7.8'], releaseEnv());
         expect(r.code).toBe(0);
-        expect(r.stdout).not.toContain('::warning::');
+        expect(r.stdout).not.toMatch(WARNING);
         expect(logLines('gh.log')).toEqual([`api repos/${REPO}/releases/tags/v0.7.8`]);
         expect(posts).toEqual([{ channel_id: CHANNEL, message: `${title('0.7.8')}\n${links('0.7.8')}\n\n${body}` }]);
         expect(logLines('jq.args').join('\n')).not.toContain('backticks');
@@ -652,7 +669,7 @@ describe('a failed release run', () => {
     it('posts one notice for a run that failed at its tests, before it had a version, with the run and the job', async () => {
         const r = await failed('Tests', repoWithHead('Merge'));
         expect(r.code).toBe(0);
-        expect(r.stdout).not.toContain('::warning::');
+        expect(r.stdout).not.toMatch(WARNING);
         expect(posts).toEqual([{ channel_id: CHANNEL, message: failedMessage('Tests') }]);
         expect(logLines('npm.log')).toEqual([]);
         const link = `<a href="${RUN_PAGE}">Run</a>`;
@@ -841,7 +858,7 @@ describe("publish.yml's announcement", () => {
         writeFileSync(join(dir, 'tag-v0.7.8.json'), JSON.stringify({ tag_name: 'v0.7.8', body: 'Notes.' }));
         const r = await runStep(step.run!, { ...runnerEnv(step.env!, SECRET_NAMES, tagExpression), GITHUB_REPOSITORY: REPO, GITHUB_ACTIONS: 'true' });
         expect(r.code).toBe(0);
-        expect(r.stdout).not.toContain('::warning::');
+        expect(r.stdout).not.toMatch(WARNING);
         expect(posts).toEqual([{ channel_id: CHANNEL, message: `${title('0.7.8')}\n${links('0.7.8')}\n\nNotes.` }]);
     });
 
