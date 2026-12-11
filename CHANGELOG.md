@@ -1,3 +1,9 @@
+# Changelog
+
+The releases after 0.7.7 are described in their GitHub releases, at
+https://github.com/langsys/langsys-js-typescript/releases. Every merge to `main` is released with
+the notes it carries, so this file holds the versions up to 0.7.7 and nothing later.
+
 ## 0.7.7 - 2026-12-09
 
 ### What's new

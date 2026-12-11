@@ -1,18 +1,72 @@
-name: Publish to npm
+name: Release
+
+# Releases every push to main once the tests pass on it (SDK spec REL-2), and posts each release,
+# and each release run that fails, in the Langsys Logs channel in Mattermost (REL-1).
+#
+# The merge's markers decide the version, as on a langsys merge request: [version:X.Y.Z],
+# [bump:major|minor|patch|none] on a line of their own at the end of the pull request's
+# description, a patch with none. [deploy_summary] makes the description the release notes, which
+# are otherwise the subjects of the commits since the last version; [skip notification] keeps the
+# release out of Langsys Logs. _dev_/release-plan.mjs reads them. Until a version is tagged on a
+# commit holding that script, every push names its version or carries [bump:none]. The version
+# lives in its tag alone: the run writes it into what it builds and commits nothing to main.
+#
+# The run's order is the tests (ci.yml, called here, so a merge runs them once), then the version,
+# the publish, the tag and the GitHub release, then the announcement. The tag comes after the
+# publish, so a publish that fails leaves the version free for the next run. GitHub starts no
+# workflow for a tag or a release this run's token makes, so everything is a step of this run.
+# The file and the job's environment are the ones npm's trusted publisher names.
+#
+# A pull request runs a dry run instead, printing the version and notes its merge would release,
+# and so does a manual run. Neither releases anything.
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pushes to main run one at a time, the tests included, in the order they reached main, so each
+# merge is released by its own run, counting from the tag the run before it pushed, and a merge
+# with quicker tests never releases before an earlier one. queue: max keeps every waiting run, in
+# order, where the default keeps one and replaces it, and a replaced run's markers and summary
+# would never be read. Never cancelled. Every other run has a group of its own.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || github.run_id }}
+  queue: max
 
 jobs:
-  publish:
+  tests:
+    name: Tests
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  release:
+    name: Release
+    if: github.event_name == 'push'
+    needs: tests
     runs-on: ubuntu-latest
     environment: npm-publish
     permissions:
-      contents: read
+      contents: write
       id-token: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
     steps:
+      # The whole history and every tag: the last version is the highest vX.Y.Z tag. This job's
+      # token can write, and nothing in it pushes with git, so the checkout keeps no credentials
+      # for the steps after it, which run the packages' install scripts.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v5
         with:
@@ -20,13 +74,131 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: npm
 
-      # OIDC trusted publishing (tokenless) requires npm >= 11.5.1; Node 22 ships npm 10.x.
-      - run: npm install -g npm@latest
+      # Writes release, version, tag, publish, notify and notes_file to the step's outputs, and
+      # the notes to that file; no output carries the notes. It fails before anything is published
+      # when the markers or the version are wrong. A HEAD that already carries its tag is released
+      # as that version again, publishing only when npm does not list it, so a run can be re-run.
+      - name: Version and release notes
+        id: plan
+        run: node _dev_/release-plan.mjs
 
-      - run: npm ci
+      # OIDC trusted publishing (tokenless) requires npm >= 11.5.1; Node 22 ships npm 10.x. The
+      # range stays within npm 11, so a new major is a change made here, never one a release
+      # picks up.
+      - name: Install
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          npm install -g npm@^11.5.1
+          npm ci
 
-      - run: npm run typecheck
+      # main holds 0.0.0 in package.json and in the skill's frontmatter; what is built holds the
+      # version. Nothing is committed.
+      - name: Write the version into what is built
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          npm pkg set "version=$VERSION"
+          sed -i.orig "s/^  version: 0\.0\.0$/  version: $VERSION/" skill/SKILL.md
+          rm skill/SKILL.md.orig
+          if ! grep -q "^  version: $VERSION$" skill/SKILL.md; then
+            echo "::error::skill/SKILL.md's frontmatter version is not 0.0.0, so it was not written as $VERSION."
+            exit 1
+          fi
 
-      - run: npm run build
+      - name: Build
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          npm run typecheck
+          npm run build
 
-      - run: npm publish --provenance
+      # The skill ships in the package, so it is held to the build it ships with, and its template
+      # slots must all be filled; a branch may hold a draft, a release may not.
+      - name: Check the agent skill against the build
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          if grep -rnoE '\{\{[A-Z][A-Z0-9_]*\}\}' skill/; then
+            echo "::error::skill/ still holds an unfilled template slot (above)."
+            exit 1
+          fi
+          npx vitest run tests/skill-gate.test.ts
+
+      - name: Publish to npm
+        if: steps.plan.outputs.publish == 'true'
+        run: npm publish --provenance
+
+      # The tag on HEAD, made with the release. A re-run whose release exists makes none.
+      - name: Tag the version and make its GitHub release
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          NOTES_FILE: ${{ steps.plan.outputs.notes_file }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already has its GitHub release."
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$NOTES_FILE"
+          fi
+
+      # Posts the release once npm lists it, reading it back from GitHub. It runs only after the
+      # publish, the tag and the release succeeded, and never fails the release: a post that cannot
+      # be made is a warning. The step's limit is a few minutes over the script's five-minute wait
+      # for npm; a step's limit honours continue-on-error, where a job's would fail the run.
+      - name: Announce the release in Langsys Logs
+        if: steps.plan.outputs.release == 'true' && steps.plan.outputs.notify == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          MATTERMOST_BASE_URL: ${{ secrets.MATTERMOST_BASE_URL }}
+          MATTERMOST_BOT_TOKEN: ${{ secrets.MATTERMOST_BOT_TOKEN }}
+          MATTERMOST_BOT_CHANNEL_ID: ${{ secrets.MATTERMOST_BOT_CHANNEL_ID }}
+        run: _dev_/announce-release.sh --release "$TAG"
+
+  # A release run that fails, from its tests to its GitHub release, is posted whatever HEAD's
+  # markers say, except on a merge that carries [bump:none], which releases nothing.
+  failure-notice:
+    name: Failure notice
+    if: failure() && github.event_name == 'push'
+    needs: [tests, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Post the failed release in Langsys Logs
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          FAILED_JOB: ${{ needs.tests.result == 'failure' && 'Tests' || 'Release' }}
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+          MATTERMOST_BASE_URL: ${{ secrets.MATTERMOST_BASE_URL }}
+          MATTERMOST_BOT_TOKEN: ${{ secrets.MATTERMOST_BOT_TOKEN }}
+          MATTERMOST_BOT_CHANNEL_ID: ${{ secrets.MATTERMOST_BOT_CHANNEL_ID }}
+        run: _dev_/announce-release.sh --failed "$FAILED_JOB"
+
+  # The version and notes a merge would release, printed and never published: on a pull request
+  # its title and description, read from the event file, stand for the merge's message, so a wrong
+  # marker shows before the merge.
+  dry-run:
+    name: What a merge would release
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: The version and release notes
+        run: node _dev_/release-plan.mjs --dry-run

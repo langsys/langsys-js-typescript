@@ -201,7 +201,7 @@ describe('ICU-7: documentation shows phrases flat', () => {
             ...BUNDLES,
             'example/index.html',
             '_dev_/PUBLISHING.md',
-            '_dev_/publish.sh',
+            '_dev_/release-plan.mjs',
             '.github/workflows/ci.yml',
             'contract-fixture/README.md',
             'contract-fixture/forwarder.mjs',

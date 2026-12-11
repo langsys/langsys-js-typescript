@@ -1,7 +1,7 @@
 {
     "name": "langsys-js-typescript",
-    "version": "0.7.7",
-    "description": "Framework-agnostic TypeScript SDK for Langsys translation management \u2014 realtime continuous translations with automatic token discovery.",
+    "version": "0.0.0",
+    "description": "Framework-agnostic TypeScript SDK for Langsys translation management — realtime continuous translations with automatic token discovery.",
     "author": "Langsys",
     "license": "MIT",
     "homepage": "https://github.com/langsys/langsys-js-typescript",
@@ -58,7 +58,6 @@
         "test:watch": "vitest",
         "test:no-clone": "vitest run --project no-clone",
         "prepublishOnly": "npm run build",
-        "release": "./_dev_/publish.sh",
         "verify:spec": "./_dev_/verify-spec-blob.sh",
         "tally:conformance": "node _dev_/tally-conformance.mjs",
         "pretest": "npm run build"
@@ -75,10 +74,12 @@
         "typescript"
     ],
     "devDependencies": {
+        "commonmark": "^0.31.2",
         "happy-dom": "^20.10.2",
         "tsup": "^8.4.0",
         "typescript": "^5.8.3",
-        "vitest": "^4.1.7"
+        "vitest": "^4.1.7",
+        "yaml": "^2.9.1"
     },
     "dependencies": {
         "intl-messageformat": "^11.2.7"

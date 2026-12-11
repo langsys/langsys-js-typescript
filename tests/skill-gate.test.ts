@@ -21,9 +21,9 @@ import { pathToFileURL } from 'node:url';
  *
  * It also carries the shared Langsys skill preamble word for word (`skill/preamble.md`, this
  * package's copy of the template every Langsys SDK's skill opens with), states the version and
- * name package.json holds (the release script stamps the version as it bumps), links only files
- * that exist, and is in package.json `files`. The release script refuses the template's
- * unfilled `{{SLOT}}` markers; this suite doesn't, so a branch can hold a draft.
+ * name package.json holds (0.0.0 on main; the release run writes the version into both before it
+ * builds), links only files that exist, and is in package.json `files`. The release run refuses
+ * the template's unfilled `{{SLOT}}` markers; this suite doesn't, so a branch can hold a draft.
  *
  * Each check carries a planted defect it must report, so a checker that stopped seeing names
  * fails its control rather than reporting a clean skill.
