@@ -6,7 +6,7 @@ name: Langsys Logs announcement (dry run)
 # as GitHub's API returns it, written to a file as {"release": …}, as the release run reads it. A
 # release run swallows a post that fails, so this is where a script that can no longer build one
 # shows. It is handed only whether each secret is set, never a value, and warns when one is
-# missing.
+# missing. Its Duration is this run's own, read with actions: read.
 
 on:
   push:
@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   dry-run:

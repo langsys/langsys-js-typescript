@@ -1,0 +1,10 @@
+{
+    "source": "langsys/langsys-js-typescript pull request #7, merged on 2026-12-11T17:22:31Z as ef6649efd952abd7fb557b2ea9780de61a3e36aa: its description as the GitHub API returns it, and its merge commit message as git holds it (git log -1 --format=%B), GitHub having written it from the description with the repository merging as PR_TITLE and PR_BODY.",
+    "pull_request": {
+        "number": 7,
+        "title": "Release every merge to main, and post each release in Langsys Logs",
+        "merge_commit_sha": "ef6649efd952abd7fb557b2ea9780de61a3e36aa",
+        "body": "The library is the same as 0.7.7. What changes is how it is released.\n\n- **Every merge to `main` is released.** Once its tests pass, the merge is published to npm with provenance, then tagged `vX.Y.Z` with a GitHub release, and posted in the Langsys Logs channel.\n- **The version lives in its tag.** `package.json` and the agent skill's frontmatter read `0.0.0` in the repository; the published package carries its version.\n- **The changelog is the GitHub releases page.** `CHANGELOG.md` keeps the versions up to 0.7.7 and points there.\n- **Every pull request shows what its merge would release**, its version and notes, before it is merged.\n\n[version:0.7.8] [deploy_summary]\n"
+    },
+    "merge_commit_message": "Release every merge to main, and post each release in Langsys Logs (#7)\n\nThe library is the same as 0.7.7. What changes is how it is released.\n\n- **Every merge to `main` is released.** Once its tests pass, the merge\nis published to npm with provenance, then tagged `vX.Y.Z` with a GitHub\nrelease, and posted in the Langsys Logs channel.\n- **The version lives in its tag.** `package.json` and the agent skill's\nfrontmatter read `0.0.0` in the repository; the published package\ncarries its version.\n- **The changelog is the GitHub releases page.** `CHANGELOG.md` keeps\nthe versions up to 0.7.7 and points there.\n- **Every pull request shows what its merge would release**, its version\nand notes, before it is merged.\n\n[version:0.7.8] [deploy_summary]\n"
+}

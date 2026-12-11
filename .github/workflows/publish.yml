@@ -7,9 +7,15 @@ name: Release
 # [bump:major|minor|patch|none] on a line of their own at the end of the pull request's
 # description, a patch with none. [deploy_summary] makes the description the release notes, which
 # are otherwise the subjects of the commits since the last version; [skip notification] keeps the
-# release out of Langsys Logs. _dev_/release-plan.mjs reads them. Until a version is tagged on a
-# commit holding that script, every push names its version or carries [bump:none]. The version
-# lives in its tag alone: the run writes it into what it builds and commits nothing to main.
+# release out of Langsys Logs. _dev_/release-plan.mjs reads them, from the pull request's
+# description as it was written, which it looks up on GitHub, since GitHub writes the description
+# into the merge commit wrapped at 72 columns. Until a version is tagged on a commit holding that
+# script, every push names its version or carries [bump:none]. The version lives in its tag alone:
+# the run writes it into what it builds and commits nothing to main.
+#
+# Each job lists every permission it needs, since a job's permissions replace the workflow's:
+# pull-requests: read where the plan looks up a merge's pull request, and actions: read where a
+# post reads the run's start for its Duration. The token reaches only the steps that call gh.
 #
 # The run's order is the tests (ci.yml, called here, so a merge runs them once), then the version,
 # the publish, the tag and the GitHub release, then the announcement. The tag comes after the
@@ -57,6 +63,8 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      pull-requests: read
+      actions: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
     steps:
@@ -76,10 +84,13 @@ jobs:
 
       # Writes release, version, tag, publish, notify and notes_file to the step's outputs, and
       # the notes to that file; no output carries the notes. It fails before anything is published
-      # when the markers or the version are wrong. A HEAD that already carries its tag is released
-      # as that version again, publishing only when npm does not list it, so a run can be re-run.
+      # when the markers or the version are wrong, or when GitHub does not say which pull request
+      # a merge came from. A HEAD that already carries its tag is released as that version again,
+      # publishing only when npm does not list it, so a run can be re-run.
       - name: Version and release notes
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node _dev_/release-plan.mjs
 
       # OIDC trusted publishing (tokenless) requires npm >= 11.5.1; Node 22 ships npm 10.x. The
@@ -166,6 +177,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -175,6 +188,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         env:
+          GH_TOKEN: ${{ github.token }}
           FAILED_JOB: ${{ needs.tests.result == 'failure' && 'Tests' || 'Release' }}
           RELEASE_VERSION: ${{ needs.release.outputs.version }}
           MATTERMOST_BASE_URL: ${{ secrets.MATTERMOST_BASE_URL }}
@@ -183,14 +197,16 @@ jobs:
         run: _dev_/announce-release.sh --failed "$FAILED_JOB"
 
   # The version and notes a merge would release, printed and never published: on a pull request
-  # its title and description, read from the event file, stand for the merge's message, so a wrong
-  # marker shows before the merge.
+  # its title and description, read from the event file, stand for the merge's, so a wrong marker
+  # shows before the merge. The merges since the last version are read through their pull
+  # requests, as the release reads them.
   dry-run:
     name: What a merge would release
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -201,4 +217,6 @@ jobs:
           node-version: 22
 
       - name: The version and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node _dev_/release-plan.mjs --dry-run

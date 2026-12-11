@@ -17,19 +17,39 @@
 #                              `${{ secrets.X != '' }}` gives it), never a value.
 #   GITHUB_REPOSITORY          owner/repo, for the links; package.json's repository when it is not
 #                              set.
+#   GITHUB_RUN_ID              the run, for its page and its duration; with no run, the post has
+#                              no Duration line.
 #   RELEASE_VERSION            with --failed, the version the run was releasing, empty before the
-#                              run had one. GITHUB_RUN_ID names the run's page.
+#                              run had one.
 #
-# Of a release only tag_name and body are read. The post reads "**<package> <version>**
-# released", then on the next line links to the version on npm and to the release, then, after a
-# blank line, the release notes cut at 3,000 code points. The notes come last, so a code block or
-# a list the cut leaves open runs to the end of the post and never reaches the links. Nothing is
-# appended to close it: whether a cut leaves a block open depends on CommonMark's whole reading of
-# list items, and a closing fence written where none was open would open one.
+# The posts are laid out as the Langsys API's deploy notice is (MattermostService's
+# _formatDeployMessage in langsys): a heading with the package, an icon and the outcome, the facts
+# as lines of a code-formatted label and its value, then the changes. Of a release only tag_name
+# and body are read, and it posts
 #
-# A failed run's post reads "**<package> <version>** release failed", or "**<package>** release
-# failed" before the run had a version, then a link to the run's page and the job that failed. A
-# run on a HEAD that carries [bump:none], which releases nothing, posts no failure.
+#   ##### <package> - :rocket: Release v<version> successful
+#   `Version` <version>
+#   `Registry` [npm](<the version on npm>)
+#   `Release notes` [GitHub](<the release>)
+#   `Duration` <seconds>s
+#
+#   **Changes:**
+#   <the release notes, cut at 3,000 code points>
+#
+# Empty notes leave out the blank line and the Changes line, so the post ends at its last fact.
+# The notes come last, so a code block or a list the cut leaves open runs to the end of the post
+# and never reaches the links. Nothing is appended to close it: whether a cut leaves a block open
+# depends on CommonMark's whole reading of list items, and a closing fence written where none was
+# open would open one.
+#
+# A failed run posts "##### <package> - :rotating_light: Release v<version> failed", or "Release
+# failed" with no Version line before the run had a version, then `Version`, `Failed at` with the
+# job that failed, `Run` with a link to the run's page, and `Duration`. A run on a HEAD that
+# carries [bump:none], which releases nothing, posts no failure.
+#
+# The duration is the whole seconds from the run's start (run_started_at, read with `gh api
+# …/actions/runs/<run id>`, which needs actions: read) to the post. A read that fails, or finds no
+# run, leaves the Duration line out. A dry run reads its own run's start the same way.
 #
 # A real run never fails: a post that cannot be made is a ::warning:: and the release stands. A
 # dry run fails when it cannot build the payload, so CI shows a script that no longer builds one.
@@ -40,7 +60,7 @@
 #
 # ANNOUNCE_NPM_WINDOW, ANNOUNCE_NPM_READ_LIMIT and ANNOUNCE_NPM_INTERVAL (whole seconds; 300, 30
 # and 10) are how long a real run waits for npm to list the version, how long one read of the
-# registry may take, and how long it pauses between reads. Tests shorten them.
+# registry or of the run may take, and how long it pauses between reads. Tests shorten them.
 
 set -uo pipefail
 
@@ -84,6 +104,38 @@ warn() {
     if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::$1"; else echo "Warning: $1"; fi
 }
 
+# Runs a command with its output in a file, ended by the clock after $1 seconds whatever it is
+# doing, so a registry or an API that stalls cannot hold the step until its limit, however slow
+# the runner is. SECONDS counts whole seconds, so the deadline is one past the limit: the command
+# runs at least $1 seconds and at most one more. Its status is the command's, or a failure when
+# the clock ended it.
+bounded() {
+    local limit="$1" out="$2" pid ends_at
+    shift 2
+    ends_at=$((SECONDS + limit + 1))
+    "$@" >"$out" 2>/dev/null </dev/null &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$SECONDS" -ge "$ends_at" ]; then
+            kill "$pid" 2>/dev/null
+            break
+        fi
+        sleep 0.1
+    done
+    wait "$pid" 2>/dev/null
+}
+
+# The whole seconds since this run started, from its run_started_at, or nothing when there is no
+# run or its start cannot be read.
+run_duration() {
+    [ -n "${GITHUB_RUN_ID:-}" ] || return 0
+    bounded "$read_limit" "$tmp/run.json" gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID" || return 0
+    local seconds
+    seconds="$(jq -r '.run_started_at | strings | sub("\\.[0-9]+"; "") | fromdateiso8601
+        | now - . | floor | if . < 0 then 0 else . end' "$tmp/run.json" 2>/dev/null)"
+    [[ "$seconds" =~ ^[0-9]+$ ]] && printf '%s' "$seconds"
+}
+
 # A merge that carries [bump:none] releases nothing, so nothing of it failed to release. The plan
 # says so in a word, so a plan that never ran, or failed, leaves the failure posted.
 if [ -n "$failed" ] && [ "$(node "$root/_dev_/release-plan.mjs" --withheld)" = withheld ]; then
@@ -109,16 +161,21 @@ if [ -n "$missing" ] && [ -z "$dry_run" ]; then
 fi
 
 if [ -n "$failed" ]; then
-    # The package, the version once the run had one, the run's page and the job that failed.
+    # The package, the version once the run had one, the job that failed, the run's page and how
+    # long the run took.
     [ -n "${GITHUB_RUN_ID:-}" ] || give_up "this run has no GITHUB_RUN_ID to link to"
     version="${RELEASE_VERSION:-}"
+    duration="$(run_duration)"
     payload="$(jq -nc --arg package "$package" --arg version "$version" --arg job "$failed_job" \
-        --arg run "${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$GITHUB_RUN_ID" \
-        --arg dry_run "$dry_run" '{
+        --arg run_id "$GITHUB_RUN_ID" --arg run "${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$GITHUB_RUN_ID" \
+        --arg duration "$duration" --arg dry_run "$dry_run" '{
         channel_id: (if $dry_run == "" then $ENV.MATTERMOST_BOT_CHANNEL_ID else "<MATTERMOST_BOT_CHANNEL_ID>" end),
         message: (
-            "**\($package)\(if $version == "" then "" else " " + $version end)** release failed\n"
-            + "[Run](\($run)) · failed in \($job)"
+            "##### \($package) - :rotating_light: Release\(if $version == "" then "" else " v" + $version end) failed\n"
+            + (if $version == "" then "" else "`Version` \($version)\n" end)
+            + "`Failed at` \($job)\n"
+            + "`Run` [\($run_id)](\($run))"
+            + (if $duration == "" then "" else "\n`Duration` \($duration)s" end)
         )
     }' 2>/dev/null)" && [ -n "$payload" ] || give_up "the post could not be built"
 else
@@ -137,23 +194,11 @@ else
     version="${tag#v}"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || give_up "the release's tag is not a version tag"
 
-    # Whether npm lists the version, from one read of the registry. The read is ended by the clock,
-    # whatever npm is doing, so a registry or an npm that stalls cannot hold the step until its
-    # limit, however slow the runner is. SECONDS counts whole seconds, so the deadline is one past
-    # the limit: a read runs at least $read_limit seconds and at most one more.
+    # Whether npm lists the version, from one read of the registry, ended by the clock after
+    # $read_limit seconds whatever npm is doing.
     npm_lists_version() {
-        local reader read_deadline=$((SECONDS + read_limit + 1))
-        npm view "$package@$version" version --prefer-online --fetch-retries=0 --fetch-timeout=20000 \
-            >"$tmp/npm-view" 2>/dev/null </dev/null &
-        reader=$!
-        while kill -0 "$reader" 2>/dev/null; do
-            if [ "$SECONDS" -ge "$read_deadline" ]; then
-                kill "$reader" 2>/dev/null
-                break
-            fi
-            sleep 0.1
-        done
-        wait "$reader" 2>/dev/null
+        bounded "$read_limit" "$tmp/npm-view" \
+            npm view "$package@$version" version --prefer-online --fetch-retries=0 --fetch-timeout=20000
         [ "$(cat "$tmp/npm-view")" = "$version" ]
     }
 
@@ -188,8 +233,10 @@ else
     # mentions, so the @ counts as itself, as &#64; or &#x40; with any leading zeros, or as
     # &commat;, and each letter as itself or as its numeric reference. A reference without its ;
     # is plain text there and is left as written. A dry run shows the channel by its secret's name.
+    # The duration runs to the post, so it is read after the wait for npm.
+    duration="$(run_duration)"
     payload="$(jq -c --arg package "$package" --arg version "$version" --arg tag "$tag" \
-        --arg repo "$repo" --arg dry_run "$dry_run" '
+        --arg repo "$repo" --arg duration "$duration" --arg dry_run "$dry_run" '
         def trim_end:
             explode as $c
             | (first(range(($c | length) - 1; -1; -1) | select($c[.] | IN(9, 10, 11, 12, 32) | not)) // -1) as $last
@@ -207,10 +254,12 @@ else
         | {
             channel_id: (if $dry_run == "" then $ENV.MATTERMOST_BOT_CHANNEL_ID else "<MATTERMOST_BOT_CHANNEL_ID>" end),
             message: (
-                "**\($package) \($version)** released\n"
-                + "[npm](https://www.npmjs.com/package/\($package)/v/\($version))"
-                + " · [Release notes](https://github.com/\($repo)/releases/tag/\($tag))"
-                + (if $notes == "" then "" else "\n\n" + $notes end)
+                "##### \($package) - :rocket: Release v\($version) successful\n"
+                + "`Version` \($version)\n"
+                + "`Registry` [npm](https://www.npmjs.com/package/\($package)/v/\($version))\n"
+                + "`Release notes` [GitHub](https://github.com/\($repo)/releases/tag/\($tag))"
+                + (if $duration == "" then "" else "\n`Duration` \($duration)s" end)
+                + (if $notes == "" then "" else "\n\n**Changes:**\n" + $notes end)
             )
         }' "$event" 2>/dev/null)" && [ -n "$payload" ] || give_up "the post could not be built from the release"
 fi

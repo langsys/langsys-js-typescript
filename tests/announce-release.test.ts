@@ -6,7 +6,7 @@
  * The script runs for real, with bash, jq and curl, against stand-ins for what it talks to: a
  * stand-in Mattermost, an HTTP server here that answers 201 only to the post REL-1 describes and
  * refuses anything else; an `npm` on PATH that answers `npm view` from a list, late or never;
- * and a `gh` that answers a release as GitHub's API does. Recorders in front of curl and jq keep
+ * and a `gh` that answers a release and a run as GitHub's API does. Recorders in front of curl and jq keep
  * every argument either was given. The workflow steps run as a runner runs them: their own `run` text under
  * `bash -e`, the shell a runner gives a step that names none, with the env their workflow gives them.
  *
@@ -114,6 +114,7 @@ const STANDINS: Record<string, string> = {
     // and not on its first NPM_HANGS_FIRST reads.
     npm: `#!/bin/sh
 printf '%s\\n' "$*" >> "$STANDIN_DIR/npm.log"
+printf 'npm %s\\n' "$1" >> "$STANDIN_DIR/calls.log"
 [ "$1" = view ] || exit 2
 reads=$(wc -l < "$STANDIN_DIR/npm.log")
 [ -n "\${NPM_HANGS:-}" ] && exec sleep 6061
@@ -134,15 +135,23 @@ exec ${REAL_CURL} "$@"
 printf '%s\\n' "$@" >> "$STANDIN_DIR/jq.args"
 exec ${REAL_JQ} "$@"
 `,
-    // \`gh api <path>\`: latest.json for the latest release, tag-<tag>.json for a tag, and
-    // GitHub's 404 with a failure for a tag with no release.
+    // \`gh api <path>\`: latest.json for the latest release, tag-<tag>.json for a tag, run-<id>.json
+    // for a run, never answering a run with GH_RUN_HANGS, an empty list of pull requests for any
+    // commit, and GitHub's 404 with a failure for anything else. Each call is also logged in
+    // calls.log beside npm's reads, in the order they came.
     gh: `#!/bin/sh
 printf '%s\\n' "$*" >> "$STANDIN_DIR/gh.log"
+printf 'gh %s\\n' "$2" >> "$STANDIN_DIR/calls.log"
+file=
 case "$2" in
     */releases/latest) file="$STANDIN_DIR/latest.json" ;;
     */releases/tags/*) file="$STANDIN_DIR/tag-\${2##*/}.json" ;;
+    */actions/runs/*)
+        [ -n "\${GH_RUN_HANGS:-}" ] && exec sleep 6062
+        file="$STANDIN_DIR/run-\${2##*/}.json" ;;
+    */commits/*/pulls*) echo '[]'; exit 0 ;;
 esac
-if [ -f "$file" ]; then cat "$file"; exit 0; fi
+if [ -n "$file" ] && [ -f "$file" ]; then cat "$file"; exit 0; fi
 echo '{"message":"Not Found","status":"404"}'
 exit 1
 `,
@@ -196,15 +205,16 @@ function run(args: string[], env: Env, cwd = ROOT): Promise<Run> {
     const start = Date.now();
     return new Promise((resolve, reject) => {
         const child = spawn(args[0], args.slice(1), { cwd, env: full });
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', (d: Buffer) => (stdout += d.toString('utf8')));
-        child.stderr.on('data', (d: Buffer) => (stderr += d.toString('utf8')));
+        // Decoded whole at the end: a pipe's chunk can end inside a character.
+        const stdout: Buffer[] = [];
+        const stderr: Buffer[] = [];
+        child.stdout.on('data', (d: Buffer) => stdout.push(d));
+        child.stderr.on('data', (d: Buffer) => stderr.push(d));
         const timer = setTimeout(() => child.kill('SIGKILL'), 25_000);
         child.on('error', reject);
         child.on('close', (code) => {
             clearTimeout(timer);
-            resolve({ code, stdout, stderr, ms: Date.now() - start });
+            resolve({ code, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8'), ms: Date.now() - start });
         });
     });
 }
@@ -282,17 +292,41 @@ async function messageOf(release: Release): Promise<string> {
 
 const release = (body: string | null | undefined, tag = 'v0.7.8'): Release => ({ tag_name: tag, body });
 
-function title(version: string): string {
-    return `**${PACKAGE} ${version}** released`;
+/** A release's post up to its last fact, with no Duration: the heading, then the version, npm and the release. */
+function header(version: string, tag = `v${version}`): string {
+    return [
+        `##### ${PACKAGE} - :rocket: Release v${version} successful`,
+        `\`Version\` ${version}`,
+        `\`Registry\` [npm](https://www.npmjs.com/package/${PACKAGE}/v/${version})`,
+        `\`Release notes\` [GitHub](https://github.com/${REPO}/releases/tag/${tag})`,
+    ].join('\n');
 }
-function links(version: string, tag = `v${version}`): string {
-    return (
-        `[npm](https://www.npmjs.com/package/${PACKAGE}/v/${version})` +
-        ` · [Release notes](https://github.com/${REPO}/releases/tag/${tag})`
-    );
-}
+
+/** What comes between a post's facts and its notes. */
+const CHANGES = '\n\n**Changes:**\n';
+
+/** The notes a post gives, after its Changes line; none without one. */
 function notesOf(message: string): string {
-    return message.split('\n').slice(3).join('\n');
+    const at = message.indexOf(CHANGES);
+    return at === -1 ? '' : message.slice(at + CHANGES.length);
+}
+
+/** The Duration a post gives, in seconds, or undefined without the line. */
+function durationOf(message: string): number | undefined {
+    const line = message.split(CHANGES)[0].split('\n').find((l) => l.startsWith('`Duration` '));
+    if (line === undefined) return undefined;
+    expect(line).toMatch(/^`Duration` [0-9]+s$/);
+    return Number(line.slice('`Duration` '.length, -1));
+}
+
+/** A run's start as GitHub's API gives run_started_at: whole seconds, in UTC. */
+function startedSecondsAgo(seconds: number): string {
+    return new Date(Date.now() - seconds * 1000).toISOString().replace(/\.[0-9]{3}Z$/, 'Z');
+}
+
+/** The run GitHub's API answers for run `id`, started that many seconds ago. */
+function writeRun(id: string, started: string): void {
+    writeFileSync(join(dir, `run-${id}.json`), JSON.stringify({ id: Number(id), run_attempt: 1, run_started_at: started, status: 'in_progress' }));
 }
 
 /**
@@ -336,9 +370,14 @@ function decodeReferences(text: string): string {
         .replace(/&commat;/g, '@');
 }
 
-/** The failure notice's message. */
+/** The failure notice's message, for run 4242, with no Duration. */
 function failedMessage(job: string, version = ''): string {
-    return `**${PACKAGE}${version ? ` ${version}` : ''}** release failed\n[Run](${RUN_PAGE}) · failed in ${job}`;
+    return [
+        `##### ${PACKAGE} - :rotating_light: Release${version ? ` v${version}` : ''} failed`,
+        ...(version ? [`\`Version\` ${version}`] : []),
+        `\`Failed at\` ${job}`,
+        `\`Run\` [4242](${RUN_PAGE})`,
+    ].join('\n');
 }
 
 /** Nothing secret in this text: no token, channel, base URL path or host. */
@@ -361,15 +400,15 @@ const renderCommonMark = (md: string) => new HtmlRenderer().render(new Parser().
 /** Whether each renderer shows both of a message's links as links, not as code. */
 function linksRender(message: string, version = '0.7.8'): { marked: boolean; commonmark: boolean } {
     const npm = `<a href="https://www.npmjs.com/package/${PACKAGE}/v/${version}">npm</a>`;
-    const notes = `<a href="https://github.com/${REPO}/releases/tag/v${version}">Release notes</a>`;
+    const notes = `<a href="https://github.com/${REPO}/releases/tag/v${version}">GitHub</a>`;
     const both = (html: string) => html.includes(npm) && html.includes(notes);
     return { marked: both(renderMarked(message)), commonmark: both(renderCommonMark(message)) };
 }
 
-/** The same message with the links moved below the notes. */
+/** The same message with its facts, the links among them, moved below the notes. */
 function linksBelow(message: string): string {
-    const [head, linkLine] = message.split('\n');
-    return `${head}\n\n${notesOf(message)}\n\n${linkLine}`;
+    const [heading, ...facts] = message.split(CHANGES)[0].split('\n');
+    return `${heading}${CHANGES}${notesOf(message)}\n\n${facts.join('\n')}`;
 }
 
 /** Notes whose first 3,000 code points end exactly where `before` ends. */
@@ -383,21 +422,21 @@ function cutAfter(before: string, after: string): string {
 // ---------------------------------------------------------------------------------------------
 
 describe('the message', () => {
-    it('names the package and version, then links the version on npm and the release, then gives the notes', async () => {
+    it('heads the post with the package, the version and the outcome, gives its facts with the links, then the notes under Changes', async () => {
         const message = await messageOf(release('## Changes\n\n- One thing.'));
-        expect(message).toBe(`${title('0.7.8')}\n${links('0.7.8')}\n\n## Changes\n\n- One thing.`);
+        expect(message).toBe(`${header('0.7.8')}${CHANGES}## Changes\n\n- One thing.`);
         const rendered = linksRender(message);
         expect(rendered).toEqual({ marked: true, commonmark: true });
     });
 
     it("links the release in this repository, from package.json's repository when GITHUB_REPOSITORY is not set", async () => {
         const r = await dryRun(release('Notes.'), { GITHUB_REPOSITORY: undefined });
-        expect(printedPayload(r).message.split('\n')[1]).toBe(links('0.7.8'));
+        expect(printedPayload(r).message.split(CHANGES)[0]).toBe(header('0.7.8'));
     });
 
-    it('ends the post at the links, with no blank line, when the notes are empty, missing or only whitespace', async () => {
+    it('ends the post at its last fact, with no Changes line, when the notes are empty, missing or only whitespace', async () => {
         for (const body of ['', null, undefined, '\r\n  \n\t\r\n']) {
-            expect(await messageOf(release(body))).toBe(`${title('0.7.8')}\n${links('0.7.8')}`);
+            expect(await messageOf(release(body))).toBe(`${header('0.7.8')}`);
         }
     });
 
@@ -541,7 +580,7 @@ describe('a release run', () => {
         expect(r.code).toBe(0);
         expect(r.stdout).not.toMatch(WARNING);
         expect(r.stdout).toContain(`Announced ${PACKAGE} 0.7.8 in Langsys Logs.`);
-        expect(posts).toEqual([{ channel_id: CHANNEL, message: `${title('0.7.8')}\n${links('0.7.8')}\n\nNotes.` }]);
+        expect(posts).toEqual([{ channel_id: CHANNEL, message: `${header('0.7.8')}${CHANGES}Notes.` }]);
         expect(requests).toBe(1);
     });
 
@@ -641,6 +680,61 @@ describe('a release run', () => {
     });
 });
 
+describe('the Duration', () => {
+    it("gives the whole seconds from the run's start, read from GitHub, to the post, which comes after the wait for npm", async () => {
+        writeRun('4242', startedSecondsAgo(90));
+        const r = await announce(release('Notes.'), { GITHUB_RUN_ID: '4242', NPM_LISTS_AFTER: '2', ANNOUNCE_NPM_WINDOW: '20' });
+        expect(r.code).toBe(0);
+        expect(r.stdout).not.toMatch(WARNING);
+        expect(logLines('gh.log')).toEqual([`api repos/${REPO}/actions/runs/4242`]);
+        // Read once npm lists the version, so it counts the wait.
+        expect(logLines('calls.log')).toEqual(['npm view', 'npm view', 'npm view', `gh repos/${REPO}/actions/runs/4242`]);
+        expect(posts).toHaveLength(1);
+        const seconds = durationOf(posts[0].message)!;
+        expect(seconds).toBeGreaterThanOrEqual(90);
+        expect(seconds).toBeLessThanOrEqual(90 + Math.ceil(r.ms / 1000) + 1);
+        expect(posts[0].message).toBe(`${header('0.7.8')}\n\`Duration\` ${seconds}s${CHANGES}Notes.`);
+    });
+
+    it('reads a start with fractional seconds, and gives 0 for a start the runner sees as still to come', async () => {
+        writeRun('4242', startedSecondsAgo(30).replace('Z', '.250Z'));
+        writeRun('4243', startedSecondsAgo(-60));
+        const fractional = await dryRun(release('Notes.'), { GITHUB_RUN_ID: '4242' });
+        expect(durationOf(printedPayload(fractional).message)).toBeGreaterThanOrEqual(29);
+        const ahead = await dryRun(release('Notes.'), { GITHUB_RUN_ID: '4243' });
+        expect(durationOf(printedPayload(ahead).message)).toBe(0);
+    });
+
+    it('leaves the line out, without a warning, when there is no run, GitHub has none or gives no start', async () => {
+        writeRun('4243', '');
+        writeFileSync(join(dir, 'run-4244.json'), '{"message":"Resource not accessible by integration"}');
+        for (const id of [undefined, '4242', '4243', '4244']) {
+            posts = [];
+            const r = await announce(release('Notes.'), { GITHUB_RUN_ID: id });
+            expect(r.code).toBe(0);
+            expect(r.stdout, String(id)).not.toMatch(WARNING);
+            expect(posts.map((p) => p.message), String(id)).toEqual([`${header('0.7.8')}${CHANGES}Notes.`]);
+        }
+    });
+
+    it("ends a read of a run GitHub never answers at the read limit, and posts without the line", async () => {
+        const r = await announce(release('Notes.'), { GITHUB_RUN_ID: '4242', GH_RUN_HANGS: '1', ANNOUNCE_NPM_READ_LIMIT: '2' });
+        expect(r.code).toBe(0);
+        expect(r.ms).toBeLessThan(15_000);
+        expect(posts.map((p) => p.message)).toEqual([`${header('0.7.8')}${CHANGES}Notes.`]);
+        expect(execFileSync('ps', ['-A', '-o', 'args'], { encoding: 'utf8' })).not.toContain('sleep 6062');
+    });
+
+    it("gives a failed run's duration, after the link to the run", async () => {
+        writeRun('4242', startedSecondsAgo(300));
+        const r = await run([SCRIPT, '--failed', 'Release'], releaseEnv({ GITHUB_RUN_ID: '4242', RELEASE_VERSION: '0.8.0' }), repoWithHead('Merge'));
+        expect(r.code).toBe(0);
+        const seconds = durationOf(posts[0].message)!;
+        expect(seconds).toBeGreaterThanOrEqual(300);
+        expect(posts[0].message).toBe(`${failedMessage('Release', '0.8.0')}\n\`Duration\` ${seconds}s`);
+    });
+});
+
 describe('the release the run has made, read back from GitHub', () => {
     it('is read with gh api into a file, never an argument, and announced', async () => {
         const body = 'Notes with `$(backticks)`, "quotes" and a \'quote\'.';
@@ -649,7 +743,7 @@ describe('the release the run has made, read back from GitHub', () => {
         expect(r.code).toBe(0);
         expect(r.stdout).not.toMatch(WARNING);
         expect(logLines('gh.log')).toEqual([`api repos/${REPO}/releases/tags/v0.7.8`]);
-        expect(posts).toEqual([{ channel_id: CHANNEL, message: `${title('0.7.8')}\n${links('0.7.8')}\n\n${body}` }]);
+        expect(posts).toEqual([{ channel_id: CHANNEL, message: `${header('0.7.8')}${CHANGES}${body}` }]);
         expect(logLines('jq.args').join('\n')).not.toContain('backticks');
     });
 
@@ -672,7 +766,7 @@ describe('a failed release run', () => {
         expect(r.stdout).not.toMatch(WARNING);
         expect(posts).toEqual([{ channel_id: CHANNEL, message: failedMessage('Tests') }]);
         expect(logLines('npm.log')).toEqual([]);
-        const link = `<a href="${RUN_PAGE}">Run</a>`;
+        const link = `<a href="${RUN_PAGE}">4242</a>`;
         expect(renderMarked(failedMessage('Tests'))).toContain(link);
         expect(renderCommonMark(failedMessage('Tests'))).toContain(link);
     });
@@ -729,7 +823,7 @@ describe('a dry run', () => {
         expect(r.code).toBe(0);
         expect(printedPayload(r)).toEqual({
             channel_id: '<MATTERMOST_BOT_CHANNEL_ID>',
-            message: `${title('0.7.8')}\n${links('0.7.8')}\n\nNotes.`,
+            message: `${header('0.7.8')}${CHANGES}Notes.`,
         });
         expect(r.stdout).toContain('MATTERMOST_BASE_URL, MATTERMOST_BOT_TOKEN and MATTERMOST_BOT_CHANNEL_ID are set for this run.');
         expect(logLines('curl.args')).toEqual([]);
@@ -861,8 +955,9 @@ describe("publish.yml's announcement", () => {
         expect(script).toContain('window="${ANNOUNCE_NPM_WINDOW:-300}"');
         expect(script).toContain('read_limit="${ANNOUNCE_NPM_READ_LIMIT:-30}"');
         expect(script).toContain('--max-time 30');
-        // The window, a last read (which runs at most a second past its limit) and the post.
-        expect(step['timeout-minutes']! * 60).toBeGreaterThan(300 + 30 + 1 + 30);
+        // The window, a last read and the read of the run (each at most a second past its limit),
+        // and the post.
+        expect(step['timeout-minutes']! * 60).toBeGreaterThan(300 + (30 + 1) * 2 + 30);
         expect(publish.jobs.release['timeout-minutes']).toBeUndefined();
     });
 
@@ -877,7 +972,7 @@ describe("publish.yml's announcement", () => {
         const r = await runStep(step.run!, { ...runnerEnv(step.env!, SECRET_NAMES, tagExpression), GITHUB_REPOSITORY: REPO, GITHUB_ACTIONS: 'true' });
         expect(r.code).toBe(0);
         expect(r.stdout).not.toMatch(WARNING);
-        expect(posts).toEqual([{ channel_id: CHANNEL, message: `${title('0.7.8')}\n${links('0.7.8')}\n\nNotes.` }]);
+        expect(posts).toEqual([{ channel_id: CHANNEL, message: `${header('0.7.8')}${CHANGES}Notes.` }]);
     });
 
     it('control: a secret handed under another name posts nothing and says which is missing', async () => {
@@ -905,9 +1000,12 @@ describe("publish.yml's failure notice", () => {
         expect(job.needs).toEqual(['tests', 'release']);
         expect(job['timeout-minutes']).toBeUndefined();
         expect(step['continue-on-error']).toBe(true);
-        expect(step['timeout-minutes']).toBeGreaterThanOrEqual(2);
+        // The plan's lookup of HEAD's pull request, the read of the run and the post.
+        expect(readFileSync(join(ROOT, '_dev_/release-plan.mjs'), 'utf8')).toContain('timeout: 60_000');
+        expect(step['timeout-minutes']! * 60).toBeGreaterThan(60 + 30 + 1 + 30);
         expect(step.run).toBe('_dev_/announce-release.sh --failed "$FAILED_JOB"');
         expect(step.env).toEqual({
+            GH_TOKEN: '${{ github.token }}',
             FAILED_JOB: "${{ needs.tests.result == 'failure' && 'Tests' || 'Release' }}",
             RELEASE_VERSION: '${{ needs.release.outputs.version }}',
             ...SECRETS_ENV,
@@ -952,7 +1050,7 @@ describe('announce-release-dry-run.yml', () => {
         expect(dry.on.push).toEqual({ branches: ['**'] });
         expect(dry.on.pull_request).toBeNull();
         expect(dry.on.workflow_dispatch.inputs.tag.required).toBe(true);
-        expect(dry.permissions).toEqual({ contents: 'read' });
+        expect(dry.permissions).toEqual({ contents: 'read', actions: 'read' });
     });
 
     it('is handed only whether each secret is set, never a value', () => {
@@ -970,20 +1068,29 @@ describe('announce-release-dry-run.yml', () => {
         expect(logLines('gh.log')).toEqual([`api repos/${REPO}/releases/latest`]);
         expect(printedPayload(r)).toEqual({
             channel_id: '<MATTERMOST_BOT_CHANNEL_ID>',
-            message: `${title('0.7.7')}\n${links('0.7.7')}\n\n## Changes\n\nOne.`,
+            message: `${header('0.7.7')}${CHANGES}## Changes\n\nOne.`,
         });
         expect(requests).toBe(0);
         expectNoSecret(r.stdout + r.stderr);
     });
 
+    it("gives its own run's duration, read from GitHub as a release run reads its own", async () => {
+        writeFileSync(join(dir, 'latest.json'), JSON.stringify({ tag_name: 'v0.7.7', body: 'Notes.' }));
+        writeRun('5151', startedSecondsAgo(45));
+        const r = await runDry({ GITHUB_RUN_ID: '5151' });
+        expect(r.code, r.stderr).toBe(0);
+        expect(logLines('gh.log')).toEqual([`api repos/${REPO}/releases/latest`, `api repos/${REPO}/actions/runs/5151`]);
+        expect(durationOf(printedPayload(r).message)).toBeGreaterThanOrEqual(45);
+    });
+
     it('prints the payload for the tag a manual run names, reading a tag with no release as empty notes', async () => {
         writeFileSync(join(dir, 'tag-v0.7.6.json'), JSON.stringify({ tag_name: 'v0.7.6', body: 'Six.' }));
         const named = await runDry({ TAG: 'v0.7.6' });
-        expect(printedPayload(named).message).toBe(`${title('0.7.6')}\n${links('0.7.6')}\n\nSix.`);
+        expect(printedPayload(named).message).toBe(`${header('0.7.6')}${CHANGES}Six.`);
         const missing = await runDry({ TAG: 'v0.6.8' });
         expect(missing.code).toBe(0);
         expect(missing.stdout).toContain('v0.6.8 has no release, so it reads as one with empty notes.');
-        expect(printedPayload(missing).message).toBe(`${title('0.6.8')}\n${links('0.6.8')}`);
+        expect(printedPayload(missing).message).toBe(`${header('0.6.8')}`);
     });
 
     it('warns about a missing secret, and fails when it cannot read the latest release', async () => {

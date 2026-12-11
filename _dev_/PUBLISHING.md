@@ -15,6 +15,8 @@ Put the markers on the last line of the pull request's description, on a line of
 ```
 
 A marker counts only on a line of nothing but markers, so one named in a sentence is never read.
+Keep each such line to 72 characters: GitHub writes the description into the merge commit wrapped
+at 72 columns, and a longer one fails **What a merge would release**.
 
 | Marker | What it does |
 |---|---|
@@ -26,6 +28,16 @@ A marker counts only on a line of nothing but markers, so one named in a sentenc
 | `[skip changelog]` | on a commit of the branch, leaves its subject out of the release notes |
 | `[skip notification]` | the release is not posted in Langsys Logs (`[notify]` beside it posts it anyway) |
 
+- **Where they are read.** On a line of the merge's subject, the pull request's title then
+  `(#N)`, which GitHub never wraps, or of its text, the pull request's description. GitHub writes
+  the description into the merge commit wrapped at 72 columns, which breaks long lines and can
+  leave a marker named in a sentence alone on a line, so the run looks a merge up on GitHub when
+  its commit holds a marker line, and reads the description when it equals the commit's body once
+  spaces, tabs and line breaks are removed. A marker line of the description counts only when the
+  merge commit holds the same line. A commit no pull request merged, a direct push included, is
+  read as git holds it. Leave a description as it was merged: a merge whose description was
+  changed after it fails its run before anything is published, and an earlier merge's changed
+  description is read from its commit.
 - **The version.** The last version is the highest `vX.Y.Z` tag. The merge's own markers decide;
   only when they hold no version marker do those of the commits since the last version, where
   `[bump:none]` does not count, since only the merge itself withholds a release. `[version:…]`
@@ -39,12 +51,12 @@ A marker counts only on a line of nothing but markers, so one named in a sentenc
   newest first, without merge commits, as a list of at most 15. Notes over the 125,000
   characters GitHub allows a release fail the run before anything is published. The GitHub
   releases are the changelog: `CHANGELOG.md` holds the versions up to 0.7.7.
-- **Until the first release on merge.** v0.7.7 and every version before it were released by hand,
-  so `main` may hold changes past the last tag that a computed version would misname (a breaking
-  change released as a patch). Until a version is tagged on a commit holding
-  `_dev_/release-plan.mjs`, which is until the first release on merge, every merge carries
-  `[version:X.Y.Z]` or `[bump:none]`, and any other merge fails its run before anything is
-  published. The release that names its version ends it.
+- **A version released by hand.** A version tagged on a commit without `_dev_/release-plan.mjs`
+  was released by hand, and `main` may hold changes past it that a computed version would misname
+  (a breaking change released as a patch), so while the last version is such a tag every merge
+  carries `[version:X.Y.Z]` or `[bump:none]`, and any other merge fails its run before anything is
+  published. v0.7.8 and every version after it were released on a merge, so a merge here is
+  versioned by its markers.
 - **Holding releases.** Repositories that ship together merge with `[bump:none]` until all are
   ready, then each releases with a merge carrying its marker.
 - **Merging.** Merge with a merge commit. The repository's settings make it carry the pull
@@ -61,7 +73,8 @@ release, and never releases.
 In one run, in this order, each step only if the one before it succeeded:
 
 1. **The tests**: `ci.yml`, called from the release workflow, so a merge runs them once.
-2. **The version and release notes**: `_dev_/release-plan.mjs` reads the markers and the tags.
+2. **The version and release notes**: `_dev_/release-plan.mjs` reads the tags and the markers,
+   each merge's through its pull request. A lookup GitHub does not answer fails the run.
 3. **The build**: `package.json` and the skill's frontmatter hold `0.0.0` on `main`; the run writes
    the version into both with `npm pkg set version=X.Y.Z`, then type-checks and builds. The version
    is never committed, since a commit from the workflow would race the next merge.
@@ -81,17 +94,23 @@ such as a re-run of its run, releases nothing and finishes green, whatever its m
 
 ## When a release run fails
 
-A run that fails, from its tests to its GitHub release, posts `**langsys-js-typescript X.Y.Z**
-release failed` (without the version when the run failed before it had one), with a link to the
-run and the job that failed. It posts whatever the merge's markers say, except on a merge that
-carries `[bump:none]`, which releases nothing.
+A run that fails, from its tests to its GitHub release, posts `##### langsys-js-typescript -
+:rotating_light: Release vX.Y.Z failed`, then the version, the job that failed (`Failed at`), a
+link to the run and how long it ran (`Duration`). Before the run had a version the heading reads
+`Release failed` and there is no Version line. It posts whatever the merge's markers say, except
+on a merge that carries `[bump:none]`, which releases nothing.
 
 - **It failed before the publish.** Nothing was published and no tag was pushed. Fix the cause
   and merge again, or re-run the run.
+- **The description was changed after the merge.** Put it back as it was merged, which the merge
+  commit holds wrapped (`git log -1 --format=%B <merge>`), then re-run the run.
+- **GitHub did not say which pull request merged a commit.** Re-run the run.
 - **Re-running a run.** A merge whose commit already carries its `vX.Y.Z` tag is released as that
   version again, whatever its markers say: the re-run publishes only if npm does not list the
   version, makes the GitHub release only if the tag has none, and posts the release again unless
-  the merge carries `[skip notification]`. A post that failed goes out by re-running its run.
+  the merge carries `[skip notification]`. A post that failed goes out by re-running its run. A
+  re-run fails before its publish when npm lacks the version and lists a higher one, which only a
+  tag pushed by hand can call for.
 - **It published and failed before pushing its tag.** npm holds the version with no tag on its
   commit, and refuses to publish it again, so the next merge's run that counts to the same version
   fails. Push the tag on that run's commit by hand (`git tag vX.Y.Z <commit> && git push origin
@@ -102,8 +121,22 @@ carries `[bump:none]`, which releases nothing.
 
 Once npm lists the new version, the release run posts it to the Langsys Logs channel in Mattermost
 as the `langsys` bot, with `_dev_/announce-release.sh`, reading the release back from GitHub. The
-post names the package and version, then links to the version on npm and to the release, then
-gives the release notes cut at 3,000 code points. Channel-wide mentions in the notes (`@all`,
+post is laid out as the Langsys API's deploy notice is:
+
+```
+##### langsys-js-typescript - :rocket: Release vX.Y.Z successful
+`Version` X.Y.Z
+`Registry` [npm](https://www.npmjs.com/package/langsys-js-typescript/v/X.Y.Z)
+`Release notes` [GitHub](https://github.com/langsys/langsys-js-typescript/releases/tag/vX.Y.Z)
+`Duration` 184s
+
+**Changes:**
+<the release notes, cut at 3,000 code points>
+```
+
+The Duration is the whole seconds from the run's start, which the run reads from GitHub, to the
+post; a run whose start cannot be read posts without it. Empty notes leave out the Changes line.
+Channel-wide mentions in the notes (`@all`,
 `@channel`, `@here`, in any letter case, and written with character references such as
 `&#64;channel`) are quieted, so a release never notifies the whole channel. It goes to
 Mattermost's `POST /posts` with the
@@ -115,8 +148,8 @@ never fails the release.
 `.github/workflows/announce-release-dry-run.yml` runs the same script as a dry run on every push to
 a branch and every pull request, for the latest release, and on a manual run (Actions → "Langsys
 Logs announcement (dry run)" → Run workflow) for the tag given. It prints the payload it would
-send, posts nothing, warns when a secret is missing and fails when it cannot build a payload. To
-print a release's post locally, with the GitHub CLI signed in:
+send, with the run's own Duration, posts nothing, warns when a secret is missing and fails when it
+cannot build a payload. To print a release's post locally, with the GitHub CLI signed in:
 
 ```bash
 gh api repos/langsys/langsys-js-typescript/releases/tags/vX.Y.Z | jq '{release: .}' > event.json
@@ -124,7 +157,10 @@ DRY_RUN=1 _dev_/announce-release.sh event.json
 ```
 
 To print what pushing the current HEAD to `main` would release, its own commit message read as the
-merge's: `node _dev_/release-plan.mjs --dry-run`. A description's markers are tried on its pull
+merge's: `node _dev_/release-plan.mjs --dry-run`. It looks nothing up and reads every commit as git
+holds it, saying so when a commit would have been looked up; with the GitHub CLI signed in,
+`GITHUB_REPOSITORY=langsys/langsys-js-typescript node _dev_/release-plan.mjs --dry-run` reads each
+merge through its pull request, as the release does. A description's markers are tried on its pull
 request, whose run reads the description.
 
 ## Wiring (one-time)
