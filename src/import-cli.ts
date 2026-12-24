@@ -23,7 +23,7 @@ Usage:
   --json                     Print the plan or the result as JSON.
   -h, --help                 Show this.
 
-Exit status: 0 when everything was imported (or planned); 1 when nothing or not everything was; 2 for a usage or configuration error.
+Exit status: 0 when everything was imported (or planned); 1 when nothing or not everything was, translations left past the human-translation word limit included; 2 for a usage or configuration error.
 `;
 
 export interface ImportCliIo {
@@ -81,7 +81,7 @@ export async function runImportCli(argv: string[], env: Record<string, string | 
 
         const result = await importLegacyTranslations({ projectid, key, source, targets, apiUrl: parsed.apiUrl ?? env.LANGSYS_API_URL });
         io.stdout(parsed.json ? `${JSON.stringify(result, null, 2)}\n` : describeResult(result));
-        return result.success ? 0 : 1;
+        return result.success && result.humanTranslationsSkipped === 0 ? 0 : 1;
     } catch (error) {
         if (error instanceof UsageError) {
             io.stderr(`${error.message}\n\n${IMPORT_USAGE}`);

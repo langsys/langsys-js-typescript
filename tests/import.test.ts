@@ -244,6 +244,27 @@ describe('MIG-9: the langsys-import command', () => {
         vi.unstubAllGlobals();
     });
 
+    describe('a sent import exits by what Langsys stored', () => {
+        const apiAnswering = (skippedForTheLimit: number) =>
+            vi.fn(async (url: string, init: RequestInit) => {
+                const body = (data: unknown) => ({ ok: true, status: 200, statusText: 'OK', url, headers: new Headers(), json: async () => ({ status: true, data }) });
+                if (init.method === 'POST') return body({ human_translations_saved: 1 - skippedForTheLimit, human_translations_skipped: skippedForTheLimit });
+                return body({ base_locale: 'en', target_locales: ['es-es'], write_enabled: true });
+            });
+        const argv = ['--source', 'locales/en/common.json', '--target', 'es-es=locales/es/common.json', '--project', 'p', '--key', 'k', '--api-url', 'http://test/api'];
+
+        it('every translation stored: 0, whatever keys a target file lacks', async () => {
+            vi.stubGlobal('fetch', apiAnswering(0));
+            expect(await run(argv)).toBe(0);
+        });
+
+        it('a translation left past the word limit is not imported: 1, so a script keeps the files', async () => {
+            vi.stubGlobal('fetch', apiAnswering(1));
+            expect(await run(argv)).toBe(1);
+            expect(out).toContain('1 past the human-translation word limit');
+        });
+    });
+
     it('--help prints the usage and exits 0', async () => {
         expect(await run(['--help'])).toBe(0);
         expect(out).toBe(IMPORT_USAGE);
