@@ -83,6 +83,15 @@ describe('MIG-9: what an import sends', () => {
         ]);
     });
 
+    it('an i18next value holding a "|" is text: it registers converted, with its translations, and nothing is listed', () => {
+        const plan = planLegacyImport([{ name: 'en.json', format: 'i18next', data: { rule: 'ID cannot contain ":" or "|" characters' } }], {
+            'es-es': [{ name: 'es.json', format: 'i18next', data: { rule: 'El ID no puede contener ":" ni "|"' } }],
+        });
+        expect(plan.phrases).toEqual([{ key: 'rule', phrase: 'ID cannot contain ":" or "|" characters', category: null, translations: { 'es-es': 'El ID no puede contener ":" ni "|"' } }]);
+        expect(plan.skipped).toEqual([]);
+        expect(plan.unconverted).toEqual([]);
+    });
+
     it('keys whose values are one phrase in one category send it once, with the first key’s translation in each locale', () => {
         const plan = planLegacyImport([{ name: 'en.json', data: { ui: { ok: 'OK', confirm: 'OK' }, dialog: { ok: 'OK' } } }], {
             'es-es': [{ name: 'es.json', data: { ui: { ok: 'Vale', confirm: 'Aceptar' }, dialog: { ok: 'De acuerdo' } } }],

@@ -54,7 +54,8 @@ class Unconvertible extends Error {}
  * `plain` converts placeholders and nothing else; a `|` in it is text, so such
  * a value is returned verbatim and reported. `vue-i18n` reads any `|` as a
  * plural selected by count. `i18next` has no in-string plural — its plurals are
- * suffix-paired keys, see `convertLegacyPluralForms` — so a `|` is reported.
+ * suffix-paired keys, see `convertLegacyPluralForms` — and prints a `|` as
+ * written, so it is text there, converted with the rest of the value.
  */
 export function convertLegacyValue(value: string, format: LegacyFormat = 'plain'): LegacyConversion {
     value = String(value);
@@ -63,16 +64,11 @@ export function convertLegacyValue(value: string, format: LegacyFormat = 'plain'
         return unrecognised(value, 'uses a case-transforming placeholder (:Name or :NAME), which ICU cannot express');
     }
 
-    if (!value.includes('|')) return convertPlaceholders(value);
+    if (!value.includes('|') || format === 'i18next') return convertPlaceholders(value);
 
     if (format === 'vue-i18n') return convertVuePipes(value);
 
-    return unrecognised(
-        value,
-        format === 'i18next'
-            ? 'holds a "|", which i18next does not read as a plural'
-            : 'holds a "|" in a file with no plural format declared; declare the file\'s format to convert it'
-    );
+    return unrecognised(value, 'holds a "|" in a file with no plural format declared; declare the file\'s format to convert it');
 }
 
 /**

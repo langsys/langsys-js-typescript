@@ -41,7 +41,7 @@ const JS_ENTRY_POINTS = doc.core_entry_points.js!;
 
 describe('the vector file', () => {
     it('is whole, and names the format on every row', () => {
-        expect(doc.value_conversion).toHaveLength(27);
+        expect(doc.value_conversion).toHaveLength(28);
         expect(doc.plural_forms).toHaveLength(6);
         expect(doc.calls).toHaveLength(13);
         expect(doc.resolution).toHaveLength(18);

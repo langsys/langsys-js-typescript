@@ -208,11 +208,19 @@
    "recognised": true
   },
   {
-   "id": "i18next-pipe-verbatim",
+   "id": "i18next-pipe-is-text",
    "format": "i18next",
    "value": "car | cars",
    "expected": "car | cars",
-   "recognised": false
+   "recognised": true,
+   "note": "i18next has no in-string plural and prints a | as written (MIG-4, spec 8.10.2)"
+  },
+  {
+   "id": "i18next-pipe-is-text-placeholders-convert",
+   "format": "i18next",
+   "value": "{{name}} cannot contain \":\" or \"|\"",
+   "expected": "{name} cannot contain \":\" or \"|\"",
+   "recognised": true
   },
   {
    "id": "laravel-pipe-verbatim",
