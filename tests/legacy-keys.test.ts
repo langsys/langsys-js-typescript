@@ -160,6 +160,44 @@ describe('MIG-2, 3, 5, 7: resolution', () => {
         }
         expect(() => createLegacyKeys([{ name: 'en.json', data: {} }])).not.toThrow();
     });
+
+    describe('an i18next sentence key that holds a "." pairs its plural suffixes like any other', () => {
+        const FILE: LegacyKeyFile = {
+            name: 'en.json',
+            format: 'i18next',
+            data: {
+                '{{count}} chats archived._one': '{{count}} chat archived.',
+                '{{count}} chats archived._other': '{{count}} chats archived.',
+                'Files selected. Continue?': 'Files selected. Continue?',
+                'settings.items_one': '{{count}} setting',
+                'settings.items_other': '{{count}} settings',
+            },
+        };
+
+        it('resolves as its plural, with no category, as a sentence key has none', () => {
+            const hit = createLegacyKeys([FILE]).resolve('{{count}} chats archived.');
+            expect(hit).toMatchObject({
+                phrase: '{count, plural, one {# chat archived.} other {# chats archived.}}',
+                category: null,
+                recognised: true,
+            });
+        });
+
+        it('is one key, under its base', () => {
+            const keys = createLegacyKeys([FILE]).keys();
+            expect(keys).toContain('{{count}} chats archived.');
+            expect(keys).not.toContain('{{count}} chats archived._one');
+        });
+
+        it('a flat dotted sentence resolves as before, and a path written flat pairs too, under its first segment', () => {
+            const keys = createLegacyKeys([FILE]);
+            expect(keys.resolve('Files selected. Continue?')).toMatchObject({ phrase: 'Files selected. Continue?', category: null });
+            expect(keys.resolve('settings.items')).toMatchObject({
+                phrase: '{count, plural, one {# setting} other {# settings}}',
+                category: 'settings',
+            });
+        });
+    });
 });
 
 describe('the mode in t()', () => {
