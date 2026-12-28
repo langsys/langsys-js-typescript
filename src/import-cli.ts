@@ -23,7 +23,7 @@ Usage:
   --json                     Print the plan or the result as JSON.
   -h, --help                 Show this.
 
-Exit status: 0 when everything was imported (or planned); 1 when nothing or not everything was; 2 for a usage or configuration error.
+Exit status: 0 when everything was imported (or planned); 1 when nothing or not everything was, translations left past the human-translation word limit included; 2 for a usage or configuration error.
 `;
 
 export interface ImportCliIo {
@@ -81,7 +81,7 @@ export async function runImportCli(argv: string[], env: Record<string, string | 
 
         const result = await importLegacyTranslations({ projectid, key, source, targets, apiUrl: parsed.apiUrl ?? env.LANGSYS_API_URL });
         io.stdout(parsed.json ? `${JSON.stringify(result, null, 2)}\n` : describeResult(result));
-        return result.success ? 0 : 1;
+        return result.success && result.humanTranslationsSkipped === 0 ? 0 : 1;
     } catch (error) {
         if (error instanceof UsageError) {
             io.stderr(`${error.message}\n\n${IMPORT_USAGE}`);
@@ -183,6 +183,18 @@ function describeSkips(skipped: LegacyImportPlan['skipped']): string {
     return `Not translations, left for machine translation:\n${lines.join('\n')}\n`;
 }
 
+function describeWordLimitSkips(skipped: LegacyImportResult['wordLimitSkipped']): string {
+    if (!skipped.length) return '';
+    const lines = skipped.map((s) => `  ${s.locale}  ${s.key}`);
+    return `Past the human-translation word limit, not stored (keep these in your files):\n${lines.join('\n')}\n`;
+}
+
+function describeConflicts(conflicts: LegacyImportPlan['conflicts']): string {
+    if (!conflicts.length) return '';
+    const lines = conflicts.map((c) => `  ${c.locale}  ${c.key}: ${JSON.stringify(c.translation)}, set aside for ${c.keptKey}: ${JSON.stringify(c.keptTranslation)}`);
+    return `Same text as another key, with a different translation; the other key's is kept (word one differently, or put it in a content block, to keep both):\n${lines.join('\n')}\n`;
+}
+
 function describeUnconverted(unconverted: LegacyImportPlan['unconverted']): string {
     if (!unconverted.length) return '';
     const lines = unconverted.map((u) => `  ${u.file}  ${u.key}: ${u.issue}`);
@@ -191,7 +203,7 @@ function describeUnconverted(unconverted: LegacyImportPlan['unconverted']): stri
 
 function describePlan(plan: LegacyImportPlan): string {
     const translations = plan.phrases.reduce((sum, p) => sum + Object.keys(p.translations).length, 0);
-    return `Would register ${plan.phrases.length} phrase(s) with ${translations} translation(s).\n` + describeUnconverted(plan.unconverted) + describeSkips(plan.skipped);
+    return `Would register ${plan.phrases.length} phrase(s) with ${translations} translation(s).\n` + describeUnconverted(plan.unconverted) + describeConflicts(plan.conflicts) + describeSkips(plan.skipped);
 }
 
 function describeResult(result: LegacyImportResult): string {
@@ -202,7 +214,7 @@ function describeResult(result: LegacyImportResult): string {
         `Registered ${result.phrases} phrase(s) with ${result.translations} translation(s): ` +
         `${result.humanTranslationsSaved} stored as human translations, ${result.humanTranslationsSkipped} past the human-translation word limit and left for machine translation.\n`;
     if (result.reason === 'send_failed') {
-        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
+        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeConflicts(result.conflicts) + describeSkips(result.skipped);
     }
-    return stored + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
+    return stored + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeConflicts(result.conflicts) + describeSkips(result.skipped);
 }

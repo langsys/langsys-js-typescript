@@ -37,6 +37,25 @@ export interface LegacyImportSkip {
     reason: LegacyImportSkipReason;
 }
 
+/**
+ * A key whose translation in a locale was set aside: the key registers as the same phrase, in the
+ * same category, as an earlier key, which gives that phrase its translation there.
+ */
+export interface LegacyImportConflict {
+    key: string;
+    locale: string;
+    translation: string;
+    /** The earlier key, whose translation the phrase keeps. */
+    keptKey: string;
+    keptTranslation: string;
+}
+
+/** A translation the API left out because the organization's human-translated words were used up. */
+export interface LegacyImportWordLimitSkip {
+    key: string;
+    locale: string;
+}
+
 /** A phrase as the import sends it, with each target locale's translation. */
 export interface LegacyImportPhrase {
     key: string;
@@ -63,6 +82,8 @@ export interface LegacyImportPlan {
     skipped: LegacyImportSkip[];
     /** Source values registered as written because the conversion cannot express them, each with its file. */
     unconverted: LegacyImportUnconverted[];
+    /** Translations set aside for an earlier key's, where keys share their phrase but not its translation. */
+    conflicts: LegacyImportConflict[];
 }
 
 export interface LegacyImportResult {
@@ -79,10 +100,14 @@ export interface LegacyImportResult {
     humanTranslationsSaved: number;
     /** Translations past the organization's human-translation word limit, left for machine translation. */
     humanTranslationsSkipped: number;
+    /** Each of those, by key and locale, as the API names them. Empty from an API that only counts them. */
+    wordLimitSkipped: LegacyImportWordLimitSkip[];
     /** What was not a translation, by key and locale. Those locales are left for machine translation. */
     skipped: LegacyImportSkip[];
     /** Source values registered as written because the conversion cannot express them. */
     unconverted: LegacyImportUnconverted[];
+    /** Translations set aside for an earlier key's, where keys share their phrase but not its translation. */
+    conflicts: LegacyImportConflict[];
 }
 
 /** A configuration the import refuses before any phrase is sent. */
@@ -99,7 +124,9 @@ export class LegacyImportError extends Error {
  * target locale converted the same way. A target value that is missing, empty or not
  * converted is not a translation; it is listed in `skipped` and the phrase registers
  * without it. A source value the conversion cannot express registers as written and is
- * listed in `unconverted`. A locale named in two spellings (`es_ES`, `es-es`) is one
+ * listed in `unconverted`. Keys whose values convert to the same phrase in the same category
+ * register it once, with the first key's translation in each locale; another key's different
+ * translation there is listed in `conflicts`. A locale named in two spellings (`es_ES`, `es-es`) is one
  * locale, its files read in the order given. Throws `LegacyFormatError` for a file this
  * core does not read (MIG-7).
  */
@@ -115,6 +142,8 @@ export function planLegacyImport(source: LegacyKeyFile[], targets: Record<string
     const phrases = new Map<string, LegacyImportPhrase>();
     const skipped: LegacyImportSkip[] = [];
     const unconverted: LegacyImportUnconverted[] = [];
+    const conflicts: LegacyImportConflict[] = [];
+    const keptKeys = new Map<string, string>();
     for (const key of keys.keys()) {
         const hit = keys.resolve(key);
         if (!hit) continue;
@@ -141,10 +170,17 @@ export function planLegacyImport(source: LegacyKeyFile[], targets: Record<string
                 skipped.push({ key, locale, reason });
                 continue;
             }
-            if (!(locale in entry.translations)) entry.translations[locale] = stripC0Controls(translated!.phrase);
+            const translation = stripC0Controls(translated!.phrase);
+            const kept = entry.translations[locale];
+            if (kept === undefined) {
+                entry.translations[locale] = translation;
+                keptKeys.set(JSON.stringify([id, locale]), key);
+            } else if (kept !== translation) {
+                conflicts.push({ key, locale, translation, keptKey: keptKeys.get(JSON.stringify([id, locale]))!, keptTranslation: kept });
+            }
         }
     }
-    return { phrases: [...phrases.values()], skipped, unconverted };
+    return { phrases: [...phrases.values()], skipped, unconverted, conflicts };
 }
 
 /**
@@ -205,8 +241,10 @@ export async function importLegacyTranslations(options: LegacyImportOptions): Pr
         translations: 0,
         humanTranslationsSaved: 0,
         humanTranslationsSkipped: 0,
+        wordLimitSkipped: [],
         skipped: plan.skipped,
         unconverted: plan.unconverted,
+        conflicts: plan.conflicts,
     };
     if (project.write_enabled !== true) {
         result.reason = 'not_write_enabled';
@@ -239,14 +277,29 @@ export async function importLegacyTranslations(options: LegacyImportOptions): Pr
             result.errors = [...(answer.errors ?? []).map(String), ...(typeof refusal === 'string' && refusal ? [refusal] : [])];
             return result;
         }
-        const data = (answer.data ?? {}) as { human_translations_saved?: number; human_translations_skipped?: number };
+        const data = (answer.data ?? {}) as { human_translations_saved?: number; human_translations_skipped?: number; skipped_translations?: unknown };
         result.phrases += batch.length;
         result.translations += batch.reduce((sum, entry) => sum + Object.keys(entry.translations).length, 0);
         result.humanTranslationsSaved += Number(data.human_translations_saved ?? 0);
         result.humanTranslationsSkipped += Number(data.human_translations_skipped ?? 0);
+        result.wordLimitSkipped.push(...wordLimitSkips(data.skipped_translations, batch));
     }
     result.success = true;
     return result;
+}
+
+/**
+ * The API names each translation it left out by where it was sent (`translatable_items.3.translations.1`)
+ * and its locale; the item's index is its place in this batch, so its key is the batch's.
+ */
+function wordLimitSkips(reported: unknown, batch: LegacyImportPhrase[]): LegacyImportWordLimitSkip[] {
+    if (!Array.isArray(reported)) return [];
+    return reported.flatMap((entry) => {
+        const { field, locale } = (entry ?? {}) as { field?: unknown; locale?: unknown };
+        const index = typeof field === 'string' ? field.match(/^[^.]+\.(\d+)\./)?.[1] : undefined;
+        const phrase = index === undefined ? undefined : batch[Number(index)];
+        return phrase && typeof locale === 'string' ? [{ key: phrase.key, locale }] : [];
+    });
 }
 
 /** A locale as the API and the core compare it: WIRE-3's `_` read as `-`, then the canonical lowercase form. */

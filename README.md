@@ -543,7 +543,7 @@ npx -p langsys-js-typescript langsys-import \
 
 `-p langsys-js-typescript` runs the command this package installs, never a registry package that happens to be named `langsys-import`, which would receive the key.
 
-Each key of the source files registers as the phrase `t()` registers for it, with the same key's value in each target locale, converted the same way, as its translation. A source value the conversion cannot express registers as written, as `t()` registers it, and the command lists it with its file. A target value that is missing, empty, or that the conversion cannot express is not a translation: the phrase registers without it, that locale is left for machine translation, and the command lists it. Past the organization's human-translation word limit, the rest are left for machine translation as well, and the command counts them. A locale the project does not target, its base locale included, stops the import before any phrase is sent. `--dry-run` lists what would be sent with no key and no request; `--namespaces` reads each file as an i18next namespace named after it; `--help` lists the rest.
+Each key of the source files registers as the phrase `t()` registers for it, with the same key's value in each target locale, converted the same way, as its translation. A source value the conversion cannot express registers as written, as `t()` registers it, and the command lists it with its file. Keys whose values are the same text in the same category register one phrase, which takes the first key's translation in each locale; where another of those keys has a different translation, the command lists it as set aside, so you can word one of them differently or put it in a content block before the files go. A target value that is missing, empty, or that the conversion cannot express is not a translation: the phrase registers without it, that locale is left for machine translation, and the command lists it. Past the organization's human-translation word limit, the rest are left for machine translation as well, and the command lists them by key and locale and exits 1, so a script that removes the language files after the import keeps them. A locale the project does not target, its base locale included, stops the import before any phrase is sent. `--dry-run` lists what would be sent with no key and no request; `--namespaces` reads each file as an i18next namespace named after it; `--help` lists the rest.
 
 The same import is a function, from `langsys-js-typescript/import`:
 
@@ -555,7 +555,7 @@ const result = await importLegacyTranslations({
     source: [{ name: 'locales/en.json', format: 'vue-i18n', data: en }],
     targets: { 'es-es': [{ name: 'locales/es.json', format: 'vue-i18n', data: es }] },
 });
-// result.success, result.humanTranslationsSaved, result.humanTranslationsSkipped, result.skipped
+// result.success, result.humanTranslationsSaved, result.humanTranslationsSkipped, result.wordLimitSkipped, result.conflicts, result.skipped
 ```
 
 A key that may not write sends nothing and answers `reason: 'not_write_enabled'`; a batch the API refuses stops the import with `reason: 'send_failed'` and the API's reason in `errors`. `planLegacyImport(source, targets)` answers what would be sent, with no key.
