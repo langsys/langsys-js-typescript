@@ -44,7 +44,7 @@ describe('the vector file', () => {
         expect(doc.value_conversion).toHaveLength(27);
         expect(doc.plural_forms).toHaveLength(6);
         expect(doc.calls).toHaveLength(13);
-        expect(doc.resolution).toHaveLength(18);
+        expect(doc.resolution).toHaveLength(20);
         expect(doc.refusals).toHaveLength(6);
         for (const row of [...doc.value_conversion, ...doc.plural_forms]) expect(row.format, row.id).toBeTruthy();
         for (const row of doc.calls.filter((c) => c.entry_point !== 't')) expect(row.format, row.id).toBeTruthy();
