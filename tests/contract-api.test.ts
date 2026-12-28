@@ -356,17 +356,25 @@ describe('translations sent with the phrases are stored as human translations (M
         expect((await catalog('k-read')).body.data.UI.Home).toBe('Inicio');
     });
 
-    it('a phrase whose text has nothing to translate stores no translation and counts none, as one sent with `translatable: false`', async () => {
-        const res = await register('k-write', [withTranslations('acme.com', { 'es-es': 'acme.es' })]);
+    it('a phrase whose text has nothing to translate, sent with itself as its translation, stores none and counts none, as one sent with `translatable: false`', async () => {
+        const res = await register('k-write', [withTranslations('acme.com', { 'es-es': 'acme.com' })]);
         expect(res.status).toBe(200);
         expect(res.body.data).toEqual({ human_translations_saved: 0, human_translations_skipped: 0 });
         expect((await catalog('k-read')).body.data.UI['acme.com']).toBeNull();
         expect((await rows()).UI!.find((row) => row.phrase === 'acme.com')?.translatable).toBe(false);
     });
 
+    it('a translation that differs from such a phrase is the client’s word that it translates: the phrase stays translatable and the translation is stored', async () => {
+        const res = await register('k-write', [withTranslations('max_tokens', { 'es-es': 'Tokens máximos' })]);
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual({ human_translations_saved: 1, human_translations_skipped: 0 });
+        expect((await catalog('k-read')).body.data.UI['max_tokens']).toBe('Tokens máximos');
+        expect((await rows()).UI!.find((row) => row.phrase === 'max_tokens')?.translatable).toBe(true);
+    });
+
     it('under a word limit too: `skipped` counts only translations the limit left out, and the phrase spends none of it', async () => {
         await take('quota unspent');
-        expect(await savedSkipped('acme.com', { 'es-es': 'acme.es' })).toEqual({ human_translations_saved: 0, human_translations_skipped: 0 });
+        expect(await savedSkipped('acme.com', { 'es-es': 'acme.com' })).toEqual({ human_translations_saved: 0, human_translations_skipped: 0 });
         // Three words each, three allowed: es-es fits only if nothing was spent, and fr-fr does not.
         expect(await savedSkipped('One two three', { 'es-es': 'Uno dos tres', 'fr-fr': 'Un deux trois' })).toEqual({ human_translations_saved: 1, human_translations_skipped: 1 });
     });
