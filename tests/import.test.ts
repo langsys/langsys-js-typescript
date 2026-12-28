@@ -83,6 +83,22 @@ describe('MIG-9: what an import sends', () => {
         ]);
     });
 
+    it('an i18next plural keyed by a sentence that holds a "." registers as its plural, with its translation', () => {
+        const plan = planLegacyImport(
+            [{ name: 'en.json', format: 'i18next', data: { 'Removing {{count}} files..._one': 'Removing {{count}} file...', 'Removing {{count}} files..._other': 'Removing {{count}} files...' } }],
+            { 'es-es': [{ name: 'es.json', format: 'i18next', data: { 'Removing {{count}} files..._one': 'Eliminando {{count}} archivo...', 'Removing {{count}} files..._other': 'Eliminando {{count}} archivos...' } }] }
+        );
+        expect(plan.phrases).toEqual([
+            {
+                key: 'Removing {{count}} files...',
+                phrase: '{count, plural, one {Removing # file...} other {Removing # files...}}',
+                category: null,
+                translations: { 'es-es': '{count, plural, one {Eliminando # archivo...} other {Eliminando # archivos...}}' },
+            },
+        ]);
+        expect(plan.skipped).toEqual([]);
+    });
+
     it('keys whose values are one phrase in one category send it once, with the first key’s translation in each locale', () => {
         const plan = planLegacyImport([{ name: 'en.json', data: { ui: { ok: 'OK', confirm: 'OK' }, dialog: { ok: 'OK' } } }], {
             'es-es': [{ name: 'es.json', data: { ui: { ok: 'Vale', confirm: 'Aceptar' }, dialog: { ok: 'De acuerdo' } } }],

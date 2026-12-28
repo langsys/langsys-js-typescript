@@ -724,6 +724,46 @@
    }
   },
   {
+   "id": "i18next-dotted-sentence-key-suffix-pair",
+   "files": [
+    {
+     "name": "en.json",
+     "format": "i18next",
+     "data": {
+      "{{count}} chats archived._one": "{{count}} chat archived.",
+      "{{count}} chats archived._other": "{{count}} chats archived."
+     }
+    }
+   ],
+   "key": "{{count}} chats archived.",
+   "expected": {
+    "phrase": "{count, plural, one {# chat archived.} other {# chats archived.}}",
+    "category": null,
+    "file": "en.json",
+    "recognised": true
+   }
+  },
+  {
+   "id": "i18next-flat-path-key-suffix-pair",
+   "files": [
+    {
+     "name": "en.json",
+     "format": "i18next",
+     "data": {
+      "settings.items_one": "{{count}} setting",
+      "settings.items_other": "{{count}} settings"
+     }
+    }
+   ],
+   "key": "settings.items",
+   "expected": {
+    "phrase": "{count, plural, one {# setting} other {# settings}}",
+    "category": "settings",
+    "file": "en.json",
+    "recognised": true
+   }
+  },
+  {
    "id": "i18next-legacy-plural-suffix",
    "files": [
     {

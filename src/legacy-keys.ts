@@ -211,8 +211,16 @@ function lookup(file: NormalizedFile, key: string): { value: string | PluralForm
         return value === null ? null : { value, category: null };
     }
 
+    const flatCategory = looksLikeAPath(key) ? key.slice(0, key.indexOf('.')) : null;
     const flat = file.data[key];
-    if (typeof flat === 'string') return { value: flat, category: looksLikeAPath(key) ? key.slice(0, key.indexOf('.')) : null };
+    if (typeof flat === 'string') return { value: flat, category: flatCategory };
+
+    // A flat key with a "." (a sentence, or a path written flat) can still be an
+    // i18next plural base: its suffixed forms sit beside it at the top level.
+    if (pairs) {
+        const forms = valueAt(file.data, [key], true);
+        if (forms !== null && typeof forms !== 'string') return { value: forms, category: flatCategory };
+    }
 
     const value = valueAt(file.data, key.split('.'), pairs);
     return value === null ? null : { value, category: key.slice(0, key.indexOf('.')) };
