@@ -91,6 +91,21 @@ describe('MIG-9: what an import sends', () => {
             { key: 'ui.ok', phrase: 'OK', category: 'ui', translations: { 'es-es': 'Vale' } },
             { key: 'dialog.ok', phrase: 'OK', category: 'dialog', translations: { 'es-es': 'De acuerdo' } },
         ]);
+        expect(plan.conflicts).toEqual([{ key: 'ui.confirm', locale: 'es-es', translation: 'Aceptar', keptKey: 'ui.ok', keptTranslation: 'Vale' }]);
+    });
+
+    it('a key sharing a phrase is no conflict where its translation is the same, or where the first key has none there', () => {
+        const plan = planLegacyImport([{ name: 'en.json', data: { evening: 'Good evening, {{name}}.', night: 'Good evening, {{name}}.', late: 'Good evening, {{name}}.' } }], {
+            'es-es': [{ name: 'es.json', data: { evening: 'Buenas tardes, {{name}}.', night: 'Buenas noches, {{name}}.', late: 'Buenas tardes, {{name}}.' } }],
+            'fr-fr': [{ name: 'fr.json', data: { night: 'Bonsoir, {{name}}.', late: 'Bonne nuit, {{name}}.' } }],
+        });
+        expect(plan.phrases).toEqual([
+            { key: 'evening', phrase: 'Good evening, {name}.', category: null, translations: { 'es-es': 'Buenas tardes, {name}.', 'fr-fr': 'Bonsoir, {name}.' } },
+        ]);
+        expect(plan.conflicts).toEqual([
+            { key: 'night', locale: 'es-es', translation: 'Buenas noches, {name}.', keptKey: 'evening', keptTranslation: 'Buenas tardes, {name}.' },
+            { key: 'late', locale: 'fr-fr', translation: 'Bonne nuit, {name}.', keptKey: 'night', keptTranslation: 'Bonsoir, {name}.' },
+        ]);
     });
 
     it('every source file’s keys are imported, each key once, as the first file holding it answers it', () => {
@@ -314,8 +329,20 @@ describe('MIG-9: the langsys-import command', () => {
             ],
             skipped: [{ key: 'common.greet', locale: 'es-es', reason: 'missing' }],
             unconverted: [],
+            conflicts: [],
         });
         expect(fetches).not.toHaveBeenCalled();
+    });
+
+    it('a dry run lists a translation set aside for another key’s', async () => {
+        FILES['same/en.json'] = JSON.stringify({ ok: 'OK', confirm: 'OK' });
+        FILES['same/es.json'] = JSON.stringify({ ok: 'Vale', confirm: 'Aceptar' });
+        expect(await run(['--source', 'same/en.json', '--target', 'es-es=same/es.json', '--dry-run'])).toBe(0);
+        expect(out).toBe(
+            'Would register 1 phrase(s) with 1 translation(s).\n' +
+                "Same text as another key, with a different translation; the other key's is kept (word one differently, or put it in a content block, to keep both):\n" +
+                '  es-es  confirm: "Aceptar", set aside for ok: "Vale"\n'
+        );
     });
 
     it.each(['--namespaces=false', '--dry-run=false', '--json=1', '--help=yes'])('a switch given a value, %s, is a usage error', async (flag) => {

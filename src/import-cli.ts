@@ -189,6 +189,12 @@ function describeWordLimitSkips(skipped: LegacyImportResult['wordLimitSkipped'])
     return `Past the human-translation word limit, not stored (keep these in your files):\n${lines.join('\n')}\n`;
 }
 
+function describeConflicts(conflicts: LegacyImportPlan['conflicts']): string {
+    if (!conflicts.length) return '';
+    const lines = conflicts.map((c) => `  ${c.locale}  ${c.key}: ${JSON.stringify(c.translation)}, set aside for ${c.keptKey}: ${JSON.stringify(c.keptTranslation)}`);
+    return `Same text as another key, with a different translation; the other key's is kept (word one differently, or put it in a content block, to keep both):\n${lines.join('\n')}\n`;
+}
+
 function describeUnconverted(unconverted: LegacyImportPlan['unconverted']): string {
     if (!unconverted.length) return '';
     const lines = unconverted.map((u) => `  ${u.file}  ${u.key}: ${u.issue}`);
@@ -197,7 +203,7 @@ function describeUnconverted(unconverted: LegacyImportPlan['unconverted']): stri
 
 function describePlan(plan: LegacyImportPlan): string {
     const translations = plan.phrases.reduce((sum, p) => sum + Object.keys(p.translations).length, 0);
-    return `Would register ${plan.phrases.length} phrase(s) with ${translations} translation(s).\n` + describeUnconverted(plan.unconverted) + describeSkips(plan.skipped);
+    return `Would register ${plan.phrases.length} phrase(s) with ${translations} translation(s).\n` + describeUnconverted(plan.unconverted) + describeConflicts(plan.conflicts) + describeSkips(plan.skipped);
 }
 
 function describeResult(result: LegacyImportResult): string {
@@ -208,7 +214,7 @@ function describeResult(result: LegacyImportResult): string {
         `Registered ${result.phrases} phrase(s) with ${result.translations} translation(s): ` +
         `${result.humanTranslationsSaved} stored as human translations, ${result.humanTranslationsSkipped} past the human-translation word limit and left for machine translation.\n`;
     if (result.reason === 'send_failed') {
-        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
+        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeConflicts(result.conflicts) + describeSkips(result.skipped);
     }
-    return stored + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
+    return stored + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeConflicts(result.conflicts) + describeSkips(result.skipped);
 }
