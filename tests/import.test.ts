@@ -204,6 +204,31 @@ describe('MIG-9: the batch limit is the API’s to say, read as init() reads it'
         vi.unstubAllGlobals();
     });
 
+    it('a translation left past the word limit is named by its key, in whichever batch it was sent', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string, init: RequestInit) => {
+                const body = (data: unknown) => ({ ok: true, status: 200, statusText: 'OK', url, headers: new Headers(), json: async () => ({ status: true, data }) });
+                if (init.method !== 'POST') return body({ base_locale: 'en', target_locales: ['es-es'], write_enabled: true, langsys_settings: { translatable_items: { batch_limit: 2 } } });
+                const items = (JSON.parse(String(init.body)) as { translatable_items: Array<{ phrase: string }> }).translatable_items;
+                const last = items.length - 1;
+                return body({
+                    human_translations_saved: last,
+                    human_translations_skipped: 1,
+                    skipped_translations: [{ field: `translatable_items.${last}.translations.0`, phrase: items[last]!.phrase, category: null, locale: 'es-es' }],
+                });
+            })
+        );
+        const source: LegacyKeyFile[] = [{ name: 'en.json', data: { a: 'One', b: 'Two', c: 'Three' } }];
+        const targets = { 'es-es': [{ name: 'es.json', data: { a: 'Uno', b: 'Dos', c: 'Tres' } }] };
+        const result = await importLegacyTranslations({ projectid: 'p', key: 'k', source, targets, apiUrl: 'http://test/api' });
+        expect(result.humanTranslationsSkipped).toBe(2);
+        expect(result.wordLimitSkipped).toEqual([
+            { key: 'b', locale: 'es-es' },
+            { key: 'c', locale: 'es-es' },
+        ]);
+    });
+
     it('control: a limit the API gives splits the batches', async () => {
         expect(await batchesFor(2)).toEqual([2, 1]);
     });
@@ -248,7 +273,12 @@ describe('MIG-9: the langsys-import command', () => {
         const apiAnswering = (skippedForTheLimit: number) =>
             vi.fn(async (url: string, init: RequestInit) => {
                 const body = (data: unknown) => ({ ok: true, status: 200, statusText: 'OK', url, headers: new Headers(), json: async () => ({ status: true, data }) });
-                if (init.method === 'POST') return body({ human_translations_saved: 1 - skippedForTheLimit, human_translations_skipped: skippedForTheLimit });
+                if (init.method === 'POST')
+                    return body({
+                        human_translations_saved: 1 - skippedForTheLimit,
+                        human_translations_skipped: skippedForTheLimit,
+                        skipped_translations: skippedForTheLimit ? [{ field: 'translatable_items.0.translations.0', phrase: 'Save', category: null, locale: 'es-es' }] : [],
+                    });
                 return body({ base_locale: 'en', target_locales: ['es-es'], write_enabled: true });
             });
         const argv = ['--source', 'locales/en/common.json', '--target', 'es-es=locales/es/common.json', '--project', 'p', '--key', 'k', '--api-url', 'http://test/api'];
@@ -262,6 +292,7 @@ describe('MIG-9: the langsys-import command', () => {
             vi.stubGlobal('fetch', apiAnswering(1));
             expect(await run(argv)).toBe(1);
             expect(out).toContain('1 past the human-translation word limit');
+            expect(out).toContain('Past the human-translation word limit, not stored (keep these in your files):\n  es-es  save\n');
         });
     });
 

@@ -183,6 +183,12 @@ function describeSkips(skipped: LegacyImportPlan['skipped']): string {
     return `Not translations, left for machine translation:\n${lines.join('\n')}\n`;
 }
 
+function describeWordLimitSkips(skipped: LegacyImportResult['wordLimitSkipped']): string {
+    if (!skipped.length) return '';
+    const lines = skipped.map((s) => `  ${s.locale}  ${s.key}`);
+    return `Past the human-translation word limit, not stored (keep these in your files):\n${lines.join('\n')}\n`;
+}
+
 function describeUnconverted(unconverted: LegacyImportPlan['unconverted']): string {
     if (!unconverted.length) return '';
     const lines = unconverted.map((u) => `  ${u.file}  ${u.key}: ${u.issue}`);
@@ -202,7 +208,7 @@ function describeResult(result: LegacyImportResult): string {
         `Registered ${result.phrases} phrase(s) with ${result.translations} translation(s): ` +
         `${result.humanTranslationsSaved} stored as human translations, ${result.humanTranslationsSkipped} past the human-translation word limit and left for machine translation.\n`;
     if (result.reason === 'send_failed') {
-        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
+        return `The import stopped: the API refused a batch (${result.errors.join('; ') || 'no reason given'}). Before it: ${stored}` + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
     }
-    return stored + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
+    return stored + describeWordLimitSkips(result.wordLimitSkipped) + describeUnconverted(result.unconverted) + describeSkips(result.skipped);
 }

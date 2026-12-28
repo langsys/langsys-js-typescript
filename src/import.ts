@@ -37,6 +37,12 @@ export interface LegacyImportSkip {
     reason: LegacyImportSkipReason;
 }
 
+/** A translation the API left out because the organization's human-translated words were used up. */
+export interface LegacyImportWordLimitSkip {
+    key: string;
+    locale: string;
+}
+
 /** A phrase as the import sends it, with each target locale's translation. */
 export interface LegacyImportPhrase {
     key: string;
@@ -79,6 +85,8 @@ export interface LegacyImportResult {
     humanTranslationsSaved: number;
     /** Translations past the organization's human-translation word limit, left for machine translation. */
     humanTranslationsSkipped: number;
+    /** Each of those, by key and locale, as the API names them. Empty from an API that only counts them. */
+    wordLimitSkipped: LegacyImportWordLimitSkip[];
     /** What was not a translation, by key and locale. Those locales are left for machine translation. */
     skipped: LegacyImportSkip[];
     /** Source values registered as written because the conversion cannot express them. */
@@ -205,6 +213,7 @@ export async function importLegacyTranslations(options: LegacyImportOptions): Pr
         translations: 0,
         humanTranslationsSaved: 0,
         humanTranslationsSkipped: 0,
+        wordLimitSkipped: [],
         skipped: plan.skipped,
         unconverted: plan.unconverted,
     };
@@ -239,14 +248,29 @@ export async function importLegacyTranslations(options: LegacyImportOptions): Pr
             result.errors = [...(answer.errors ?? []).map(String), ...(typeof refusal === 'string' && refusal ? [refusal] : [])];
             return result;
         }
-        const data = (answer.data ?? {}) as { human_translations_saved?: number; human_translations_skipped?: number };
+        const data = (answer.data ?? {}) as { human_translations_saved?: number; human_translations_skipped?: number; skipped_translations?: unknown };
         result.phrases += batch.length;
         result.translations += batch.reduce((sum, entry) => sum + Object.keys(entry.translations).length, 0);
         result.humanTranslationsSaved += Number(data.human_translations_saved ?? 0);
         result.humanTranslationsSkipped += Number(data.human_translations_skipped ?? 0);
+        result.wordLimitSkipped.push(...wordLimitSkips(data.skipped_translations, batch));
     }
     result.success = true;
     return result;
+}
+
+/**
+ * The API names each translation it left out by where it was sent (`translatable_items.3.translations.1`)
+ * and its locale; the item's index is its place in this batch, so its key is the batch's.
+ */
+function wordLimitSkips(reported: unknown, batch: LegacyImportPhrase[]): LegacyImportWordLimitSkip[] {
+    if (!Array.isArray(reported)) return [];
+    return reported.flatMap((entry) => {
+        const { field, locale } = (entry ?? {}) as { field?: unknown; locale?: unknown };
+        const index = typeof field === 'string' ? field.match(/^[^.]+\.(\d+)\./)?.[1] : undefined;
+        const phrase = index === undefined ? undefined : batch[Number(index)];
+        return phrase && typeof locale === 'string' ? [{ key: phrase.key, locale }] : [];
+    });
 }
 
 /** A locale as the API and the core compare it: WIRE-3's `_` read as `-`, then the canonical lowercase form. */
